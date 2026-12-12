@@ -240,6 +240,12 @@ function dockerStats() {
 // for node/python, the script it runs (tsc, vitest, server.js…), so a heavy check stands out. ---
 const PAGE = 4096;
 const RUNNERS = new Set(['node', 'python3', 'python', 'npm', 'npx', 'pnpm', 'MainThread']);
+function scriptOf(args) {
+  for (const a of args) {
+    if (!a || /^(-u|-m|--.*=.*)$/s.test(a)) continue;
+    return a.startsWith('-') ? undefined : a; // what follows can be code (-c, -e) or an option's value: either can hold a password
+  }
+}
 function topProcesses(n = 8) {
   let pids = [];
   try { pids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { return []; }
@@ -253,7 +259,7 @@ function topProcesses(n = 8) {
     let name = read(`/proc/${pid}/comm`) || pid;
     if (RUNNERS.has(name)) {
       const args = (read(`/proc/${pid}/cmdline`) || '').split('\0').slice(1);
-      const script = args.find((a) => a && !a.startsWith('-'));
+      const script = scriptOf(args);
       if (script) name = `${name} · ${path.basename(script).replace(/\.(c|m)?js$/, '') === 'cli-default' ? 'tsup' : path.basename(script)}`;
     }
     all.push({ pid: Number(pid), name: name.slice(0, 40), rss });
@@ -298,7 +304,18 @@ function allowed(address) {
   return net.isIP(ip) !== 0 && PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4');
 }
 
+// A website can point its own name at this computer and read the page through your browser ("DNS rebinding"). So only IP
+// addresses and names that no website can have get an answer: those without a dot, and home network and Tailscale ones.
+function localName(host) {
+  const name = (host || '').replace(/:\d*$/, '').toLowerCase();
+  return /^(\[.*|[^.]+)$/.test(name) || net.isIPv4(name) || /.\.(local|lan|home\.arpa|internal|ts\.net)$/.test(name);
+}
+
 const server = http.createServer((req, res) => {
+  if (!localName(req.headers.host)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end("Open sysmon by this computer's IP address or its local name (see Security in the README)\n");
+  }
   if (req.url === '/' || req.url === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(PAGE_HTML);
@@ -312,6 +329,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'text/plain' });
   res.end('Not found');
 });
+server.maxConnections = 1000; // about 4 MB, if someone opens that many and leaves them silent
+server.headersTimeout = 5000;
 server.on('connection', (socket) => { if (!allowed(socket.remoteAddress)) socket.destroy(); });
 if (require.main === module) server.listen(PORT, HOST, () => console.log(`sysmon on http://${HOST}:${PORT}`));
-module.exports = { allowed, hpFan, server }; // for test.js
+module.exports = { allowed, hpFan, localName, scriptOf, server }; // for test.js
