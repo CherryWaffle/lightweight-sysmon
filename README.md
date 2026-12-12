@@ -3,20 +3,21 @@
 A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
 Docker containers and the programs using the most RAM. Made to be opened on a phone. Not related to Microsoft's Sysmon.
 
-- **Tiny.** One C file and one HTML page, built into a single program of about 50 KB. No packages, no libraries
-  beyond the C library.
-- **Light.** systemd counts about 0.7 MB of RAM for it on a 64-bit laptop.
-- **Asleep when nobody is looking.** It reads the numbers only when a page asks for them; there is no timer.
-- **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
-
-## What you see
-
 <p>
   <img src="screenshots/top.png" width="320" alt="The page on a phone: CPU with a graph, RAM, swap, temperatures, fans, battery and disk">
   <img src="screenshots/bottom.png" width="320" alt="Further down: power in watts, download and upload speed, Docker containers and the programs using the most RAM">
 </p>
 
 (The names and numbers in these pictures are made up.)
+
+- **Tiny.** One C file and one HTML page, built into a single program of about 50 KB. No packages, no libraries
+  beyond the C library.
+- **Light.** It uses about 0.3 MB of RAM itself on a 64-bit laptop. `systemctl status` shows around 1 MB, because it also
+  counts memory Linux sets aside for it.
+- **Asleep when nobody is looking.** It reads the numbers only when a page asks for them; there is no timer.
+- **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
+
+## What you see
 
 | Card | Shows | Turns amber / red at |
 |------|-------|----------------------|
