@@ -1,7 +1,7 @@
 # sysmon
 
 A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
-Docker containers and the programs using the most RAM. Made to be opened on a phone.
+Docker containers and the programs using the most RAM. Made to be opened on a phone. Not related to Microsoft's Sysmon.
 
 - **Tiny.** One C file and one HTML page, built into a single program of about 50 KB. No packages, no libraries
   beyond the C library.
@@ -10,6 +10,13 @@ Docker containers and the programs using the most RAM. Made to be opened on a ph
 - **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
 
 ## What you see
+
+<p>
+  <img src="screenshots/top.png" width="320" alt="The page on a phone: CPU with a graph, RAM, swap, temperatures, fans, battery and disk">
+  <img src="screenshots/bottom.png" width="320" alt="Further down: power in watts, download and upload speed, Docker containers and the programs using the most RAM">
+</p>
+
+(The names and numbers in these pictures are made up.)
 
 | Card | Shows | Turns amber / red at |
 |------|-------|----------------------|
@@ -128,8 +135,9 @@ sudo udevadm trigger --action=add --subsystem-match=powercap
 ```
 
 Linux keeps it to root because very precise power readings can help a malicious program on the same computer guess
-secrets such as encryption keys (the "PLATYPUS" attack). Any program running as your user could then read it, so skip
-this on a computer you share or run untrusted programs on. To undo it, delete that file and restart the computer.
+secrets such as encryption keys (the "PLATYPUS" attack). Any program running as you, or as anyone in your main group
+(`id -gn`), could then read it, so skip this on a computer you share or run untrusted programs on. To undo it, delete
+that file and restart the computer.
 
 Without a battery or a processor meter, the card is hidden.
 
@@ -144,7 +152,8 @@ sudo sh hp-fans.sh
 
 It changes sysmon from your own service to a system service that still runs as you, not as root. systemd opens the chip
 read-only and hands it to sysmon; nothing extra keeps running. Needs systemd 253 or newer. Afterwards `sh install.sh`
-still updates sysmon without `sudo`; for its state and log, leave out `--user` from the commands above.
+still updates sysmon without `sudo`; for its state and log, leave out `--user` from the commands above. It keeps your
+settings; to change them later, use `sudo systemctl edit sysmon`.
 
 If you move the folder, run it again.
 
@@ -156,14 +165,19 @@ do not follow the noise, undo it:
 ## Security
 
 There is no password and no HTTPS. sysmon answers only this computer, private network addresses (such as home Wi-Fi) and
-Tailscale; every other address is refused. **Public Wi-Fi often uses private addresses too**, so people on the same
-network may still see the page. To answer only over Tailscale, set `SYSMON_HOST` to this computer's Tailscale address.
+Tailscale; every other address is refused. **Public Wi-Fi often uses private addresses too**, and some mobile and
+internet providers use them between their customers, so people on the same network may still see the page. So may
+containers on this computer. To answer only over Tailscale, set `SYSMON_HOST` to this computer's Tailscale address.
+
+A website you visit cannot read the page through your browser: sysmon answers only when it is opened by an IP address, a
+name without a dot (`my-pc`), or one ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`.
 
 Anyone who gets an answer sees the numbers, the computer's name, the container
 names and the top programs' names. For Node and Python programs that includes the script's file name, but never the
-full command line, which can hold passwords.
+rest of the command line, nor code given with `-c` or `-e`: those can hold passwords.
 
-Do not put it behind a reverse proxy without a password: the proxy counts as this computer. Do not forward the port on a router.
+Do not put it behind a reverse proxy without a password: the proxy counts as this computer. With
+one, let the proxy send `Host: localhost`. Do not forward the port on a router.
 
 ## How it works
 
