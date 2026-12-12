@@ -35,6 +35,12 @@ server.listen(0, '127.0.0.1', async () => {
   assert(!('docker' in d) || Array.isArray(d.docker)); // the first answer comes before Docker's
   assert(d.fans.every((f) => f.rpm >= 0 && f.label));
   assert([undefined, 'computer', 'processor'].includes(d.power?.of));
+  const cards = fs.readdirSync('/sys/class/net').filter((n) => fs.existsSync(`/sys/class/net/${n}/device`));
+  assert.equal('net' in d, cards.length > 0);
+  for (const [way, file] of [['down', 'rx_bytes'], ['up', 'tx_bytes']]) {
+    const now = cards.reduce((a, n) => a + Number(fs.readFileSync(`/sys/class/net/${n}/statistics/${file}`, 'utf8')), 0);
+    if (cards.length) assert(now >= d.net[way] && now - d.net[way] < 1e8, `${way}: ${d.net[way]}, Linux says ${now}`);
+  }
   console.log('all good');
   process.exit();
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk and Docker containers.
+// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk, network and Docker containers.
 // Plain Node (no packages). Reads Linux's own files under /proc and /sys; samples only while someone is looking.
 'use strict';
 const http = require('node:http');
@@ -168,6 +168,17 @@ function disk() {
   } catch { return null; }
 }
 
+// --- Network: bytes received and sent since startup; the page turns them into a speed ---
+// Only real network cards: what Docker's and Tailscale's virtual ones send leaves through a real one, and would count twice.
+// shortcut: a router passes the same bytes through several real cards, pick one by name if that ever matters.
+function network() {
+  const cards = (read('/proc/net/dev') || '').split('\n').map((l) => l.split(':'))
+    .filter(([name, bytes]) => bytes && fs.existsSync(`/sys/class/net/${name.trim()}/device`))
+    .map(([, bytes]) => bytes.trim().split(/\s+/).map(Number));
+  if (!cards.length) return undefined; // the page hides the cards
+  return { down: cards.reduce((a, c) => a + c[0], 0), up: cards.reduce((a, c) => a + c[8], 0) };
+}
+
 // --- Docker containers: names from Docker's socket (every 10 s), RAM and CPU from each one's cgroup (cheap) ---
 const SOCK = process.env.DOCKER_SOCK || '/var/run/docker.sock';
 let containers = [];
@@ -266,6 +277,7 @@ function sample() {
     battery: bat && { ...bat, measurable: undefined },
     power: power(bat),
     disk: disk(),
+    net: network(),
     docker: dockerStats(),
     top: topProcesses(),
   };
