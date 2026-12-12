@@ -111,8 +111,8 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const GB = 1024 ** 3, MB = 1024 ** 2;
-const size = (b) => b == null ? '–' : b >= GB ? (b / GB).toFixed(1) + ' GB' : Math.round(b / MB) + ' MB';
+const GB = 1024 ** 3, MB = 1024 ** 2, KB = 1024;
+const size = (b) => b == null ? '–' : b >= GB ? (b / GB).toFixed(1) + ' GB' : b >= MB ? Math.round(b / MB) + ' MB' : Math.round(b / KB) + ' KB';
 const pct = (a, b) => b ? Math.round((a / b) * 100) : 0;
 const level = (p, warn, bad) => p >= bad ? 'bad' : p >= warn ? 'warn' : 'ok';
 const colour = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)' };
@@ -135,7 +135,7 @@ function tempLevel(c) { return c >= 90 ? 'bad' : c >= 75 ? 'warn' : 'ok'; }
 function pickTemps(list) {
   const find = (re) => list.find((t) => re.test(t.label));
   const chips = [];
-  const cpu = find(/^Package id/i) || list.filter((t) => t.chip === 'coretemp').sort((a, b) => b.c - a.c)[0];
+  const cpu = find(/^Package id/i) || list.filter((t) => /^(coretemp|k10temp|cpu_thermal)$/.test(t.chip)).sort((a, b) => b.c - a.c)[0];
   if (cpu) chips.push({ ...cpu, short: 'CPU' });
   const cores = list.filter((t) => /^Core /.test(t.label));
   if (cores.length) { const hot = cores.reduce((a, b) => (b.c > a.c ? b : a)); chips.push({ ...hot, short: 'Hottest core' }); }
@@ -209,7 +209,7 @@ function render(d) {
   $('top').innerHTML = d.top.length ? d.top.map((p) => {
     const lv = level(pct(p.rss, d.ram.total), 10, 20);
     return `<div class="row"><span class="name">${esc(p.name)}</span><span class="val ${lv}">${size(p.rss)}</span></div>`;
-  }).join('') : '<div class="empty">Nothing over 50 MB</div>';
+  }).join('') : '<div class="empty">Nothing big running</div>';
 }
 
 let timer = null, failures = 0, busy = false;
