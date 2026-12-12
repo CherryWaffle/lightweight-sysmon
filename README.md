@@ -145,8 +145,11 @@ It changes sysmon from your own service to a system service that still runs as y
 read-only and hands it to sysmon; nothing extra keeps running. Needs systemd 253 or newer. Afterwards `sh install.sh`
 still updates sysmon without `sudo`; for its state and log, leave out `--user` from the commands above.
 
-**New and little tested.** Several HP laptops keep these numbers in the same place, but on others they may mean
-something else, and the conversion to RPM comes from other HP models. If the speeds do not follow the noise, undo it:
+If you move the folder, run it again.
+
+**Little tested.** On the one HP laptop tried so far the numbers follow the fans. Several others keep them in the same
+place, but on some models they may mean something else, and the conversion to RPM has not been measured. If the speeds
+do not follow the noise, undo it:
 `sudo systemctl disable --now sysmon && sudo rm /etc/systemd/system/sysmon.service && sh install.sh`
 
 ## Security
