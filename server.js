@@ -76,6 +76,33 @@ function temperatures() {
   return out;
 }
 
+// Some batteries report wrong watts, so they are compared with how fast the charge really changes. When the two disagree,
+// the real change over the last 30-90 s is used. Returns null while that is still being measured.
+let fuelNow = null, fuelNewer, fuelOlder, fuelStatus, claimWrong = false;
+function checkWatts(dir, status, claimed) {
+  let fuel = num(`${dir}/energy_now`), volts = 1; // in uWh, or uAh with the volts
+  if (fuel === null) {
+    fuel = num(`${dir}/charge_now`);
+    volts = num(`${dir}/voltage_now`) / 1e6;
+    if (fuel === null || !volts) return claimed;
+  }
+  const at = performance.now();
+  if (!fuelNow || at - fuelNow.at > 30_000 || status !== fuelStatus) {
+    fuelNow = fuelNewer = fuelOlder = { fuel, claimed: 0, steps: 0, at };
+    fuelStatus = status;
+  }
+  fuelNow = { fuel, claimed: fuelNow.claimed + claimed * (at - fuelNow.at) / 3.6, steps: fuelNow.steps + (fuel !== fuelNow.fuel), at };
+  const ms = at - fuelOlder.at;
+  let watts = claimWrong ? null : claimed;
+  if (ms >= 30_000 && fuelNow.steps - fuelOlder.steps >= 5) { // fewer steps: the charge is reported too coarsely to judge by
+    const real = Math.abs(fuel - fuelOlder.fuel) * volts * 3.6 / ms, said = (fuelNow.claimed - fuelOlder.claimed) * 3.6 / ms;
+    claimWrong = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
+    watts = claimWrong ? real : claimed;
+  }
+  if (at - fuelNewer.at >= 45_000) { fuelOlder = fuelNewer; fuelNewer = fuelNow; }
+  return watts;
+}
+
 // --- Battery (the first BAT*): charge %, charging or not, power in watts ---
 function battery() {
   const all = '/sys/class/power_supply';
@@ -88,14 +115,18 @@ function battery() {
   if (uw === null) { const ua = num(`${dir}/current_now`); const uv = num(`${dir}/voltage_now`); if (ua !== null && uv !== null) uw = (ua * uv) / 1e6; }
   const mains = names.filter((d) => read(`${all}/${d}/type`) === 'Mains').map((d) => num(`${all}/${d}/online`)).filter((v) => v !== null);
   const ac = mains.length ? mains.includes(1) : null;
-  return { percent: num(`${dir}/capacity`), status: read(`${dir}/status`), watts: uw === null ? null : Math.round(Math.abs(uw) / 1e5) / 10, plugged: ac }; // some report drawing as a negative number
+  const status = read(`${dir}/status`);
+  let watts = uw === null ? null : Math.abs(uw) / 1e6; // some report drawing as a negative number
+  const measurable = watts !== null;
+  if (measurable && (status === 'Charging' || status === 'Discharging')) watts = checkWatts(dir, status, watts);
+  return { percent: num(`${dir}/capacity`), status, watts: watts === null ? null : Math.round(watts * 10) / 10, plugged: ac, measurable };
 }
 
 // --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
 // energy counter, which only root can read unless you allow it: see the README). ---
 let lastEnergy = null; // { uj, at }
 function power(bat) {
-  if (bat && bat.status === 'Discharging' && !bat.plugged && bat.watts !== null) return { of: 'computer', watts: bat.watts };
+  if (bat && bat.status === 'Discharging' && !bat.plugged && bat.measurable) return { of: 'computer', watts: bat.watts };
   const meters = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `/sys/class/powercap/intel-rapl:${i}`) // one per processor socket
     .filter((d) => (read(`${d}/name`) || '').startsWith('package-'));
   const values = meters.map((d) => num(`${d}/energy_uj`)).filter((v) => v !== null);
@@ -212,7 +243,7 @@ function sample() {
     cpu: { ...cpuUse(), model: os.cpus()[0]?.model ?? '', count: os.cpus().length },
     ...memory(),
     temps: temperatures(),
-    battery: bat,
+    battery: bat && { ...bat, measurable: undefined },
     power: power(bat),
     disk: disk(),
     docker: dockerStats(),
