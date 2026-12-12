@@ -83,6 +83,12 @@
     <details><summary id="allTempsLabel">All sensors</summary><div class="rows" id="allTemps" style="margin-top:10px"></div></details>
   </section>
 
+  <section class="card" id="fanCard">
+    <h2>Fans <span>RPM</span></h2>
+    <div class="temps" id="fans"></div>
+    <div class="sub" id="fanSub">0 means stopped, or that this computer does not report the speed</div>
+  </section>
+
   <div class="tiles">
     <section class="card" id="batCard">
       <h2>Battery</h2>
@@ -187,6 +193,10 @@ function render(d) {
   $('allTempsLabel').textContent = `All ${d.temps.length} sensors`;
   $('allTemps').innerHTML = [...d.temps].sort((a, b) => b.c - a.c).map((t) =>
     `<div class="row"><span class="name">${esc(t.label)} <span style="color:var(--dim)">· ${esc(t.chip)}</span></span><span class="val ${tempLevel(t.c)}">${t.c.toFixed(1)}°C</span></div>`).join('');
+
+  $('fanCard').hidden = !d.fans.length;
+  $('fans').innerHTML = d.fans.map((f) => `<div class="temp"><b>${Math.round(f.rpm)}</b><span>${esc(f.label.replace(f.chip, 'Fan'))}</span></div>`).join('');
+  $('fanSub').hidden = d.fans.every((f) => f.rpm > 0);
 
   if (d.battery) {
     const b = d.battery, bl = b.percent <= 15 ? 'bad' : b.percent <= 30 ? 'warn' : 'ok';

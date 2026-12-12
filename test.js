@@ -19,6 +19,7 @@ server.listen(0, '127.0.0.1', async () => {
   assert(d.ram.used > 0 && d.ram.used <= d.ram.total);
   assert.equal(d.cpu.cores.length, d.cpu.count);
   assert(!('docker' in d) || Array.isArray(d.docker)); // the first answer comes before Docker's
+  assert(d.fans.every((f) => f.rpm >= 0 && f.label));
   assert([undefined, 'computer', 'processor'].includes(d.power?.of));
   console.log('all good');
   process.exit();

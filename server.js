@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, battery, disk and Docker containers.
+// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk and Docker containers.
 // Plain Node (no packages). Reads Linux's own files under /proc and /sys; samples only while someone is looking.
 'use strict';
 const http = require('node:http');
@@ -54,9 +54,9 @@ function memory() {
   };
 }
 
-// --- Temperatures (each /sys/class/hwmon sensor, in °C; the chip's own name and the sensor's label) ---
+// --- Temperatures (in °C) and fans (in RPM): each /sys/class/hwmon sensor, with the chip's own name and the sensor's label ---
 const HWMON = '/sys/class/hwmon';
-function temperatures() {
+function sensors(kind, unit, perUnit) {
   const out = [];
   let dirs = [];
   try { dirs = fs.readdirSync(HWMON); } catch { return out; }
@@ -64,13 +64,13 @@ function temperatures() {
     const dir = path.join(HWMON, d);
     const chip = read(path.join(dir, 'name')) || d;
     let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => /^temp\d+_input$/.test(f)); } catch { continue; }
+    try { files = fs.readdirSync(dir).filter((f) => f.startsWith(kind) && /^[a-z]+\d+_input$/.test(f)); } catch { continue; }
     for (const f of files) {
-      const milli = num(path.join(dir, f));
-      if (milli === null || Number.isNaN(milli)) continue;
+      const v = num(path.join(dir, f));
+      if (v === null || Number.isNaN(v)) continue;
       const n = f.match(/\d+/)[0];
-      const label = read(path.join(dir, `temp${n}_label`)) || `${chip} ${n}`;
-      out.push({ chip, label, c: Math.round(milli / 100) / 10 });
+      const label = read(path.join(dir, `${kind}${n}_label`)) || `${chip} ${n}`;
+      out.push({ chip, label, [unit]: Math.round(v / perUnit * 10) / 10 });
     }
   }
   return out;
@@ -252,7 +252,8 @@ function sample() {
     load: os.loadavg(),
     cpu: { ...cpuUse(), model: os.cpus()[0]?.model ?? '', count: os.cpus().length },
     ...memory(),
-    temps: temperatures(),
+    temps: sensors('temp', 'c', 1000),
+    fans: sensors('fan', 'rpm', 1),
     battery: bat && { ...bat, measurable: undefined },
     power: power(bat),
     disk: disk(),
