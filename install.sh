@@ -23,6 +23,12 @@ Nice=10
 [Install]
 WantedBy=default.target
 EOF
+if [ -f /etc/systemd/system/sysmon.service ]; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
+  PID=$(systemctl show -p MainPID --value sysmon)
+  [ "$PID" -gt 0 ] && kill "$PID"
+  echo "the system service starts again in a few seconds"
+  exit
+fi
 systemctl --user daemon-reload
 systemctl --user enable --now sysmon
 # Keep it running after logout and before login (once; asks for your password if needed).

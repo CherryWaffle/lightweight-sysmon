@@ -3,7 +3,7 @@
 A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, Docker
 containers and the programs using the most RAM. Made to be opened on a phone.
 
-- **No packages.** Plain Node and one HTML page, under 500 lines together. Nothing to `npm install`, nothing to build.
+- **No packages.** Plain Node and one HTML page, under 600 lines together. Nothing to `npm install`, nothing to build.
 - **Light.** systemd counts about 12-20 MB of RAM for it (tools that include Node's shared files show about 55 MB).
 - **Idle when nobody is looking.** It stops sampling 30 seconds after the last page closes or the phone locks.
 - **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
@@ -16,7 +16,7 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | RAM | used % and size; memory Linux can free on demand counts as free | 75% / 90% |
 | Swap | used % and size | 50% / 85% |
 | Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
-| Fans | each fan's speed in RPM; hidden if none is found. Some laptops always say 0, because Linux is not told the speed | - |
+| Fans | each fan's speed in RPM; hidden if none is found. Always 0 on an HP laptop? See [Fan speed on HP laptops](#fan-speed-on-hp-laptops) | - |
 | Battery | charge %, and whether it is charging, discharging or plugged in; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
 | Power | watts being used now, a 2-minute graph, and the watts charging the battery; see [Watts](#watts) | - |
@@ -109,6 +109,26 @@ secrets such as encryption keys (the "PLATYPUS" attack). Any program running as 
 this on a computer you share or run untrusted programs on. To undo it, delete that file and restart the computer.
 
 Without a battery or a processor meter, the card is hidden.
+
+## Fan speed on HP laptops
+
+On many HP laptops Linux always says 0 RPM, even with the fans running. The chip that runs the fans (the "embedded
+controller") does know the speed, but only root may read it. With sysmon already installed, run this once:
+
+```sh
+sudo sh hp-fans.sh
+```
+
+It changes sysmon from your own service to a system service that still runs as you, not as root. systemd opens the chip
+read-only and hands it to sysmon; nothing extra keeps running. Needs systemd 253 or newer. Afterwards `sh install.sh`
+restarts sysmon without `sudo`; for its state and log, leave out `--user` from the commands above.
+
+If you move the folder, run `sh install.sh` and then this again.
+
+**Little tested.** On the one HP laptop tried so far the numbers follow the fans. Several others keep them in the same
+place, but on some models they may mean something else, and the conversion to RPM has not been measured. If the speeds
+do not follow the noise, undo it:
+`sudo systemctl disable --now sysmon && sudo rm /etc/systemd/system/sysmon.service && sh install.sh`
 
 ## Security
 

@@ -54,6 +54,14 @@ function memory() {
   };
 }
 
+// Many HP laptops always tell Linux 0 RPM. After hp-fans.sh, systemd opens the chip that runs the fans (read-only) as file 3;
+// it keeps how long a turn takes, so a lower number is a faster fan. 245760 comes from the BIOS of other HP laptops.
+function hpFan(n) {
+  const turn = Buffer.alloc(1);
+  try { if (process.env.LISTEN_FDS) fs.readSync(3, turn, 0, 1, n === '1' ? 0x95 : 0x83); } catch { return 0; }
+  return turn[0] === 0 || turn[0] === 255 ? 0 : Math.floor(245760 / turn[0]);
+}
+
 // --- Temperatures (in °C) and fans (in RPM): each /sys/class/hwmon sensor, with the chip's own name and the sensor's label ---
 const HWMON = '/sys/class/hwmon';
 function sensors(kind, unit, perUnit) {
@@ -66,9 +74,10 @@ function sensors(kind, unit, perUnit) {
     let files = [];
     try { files = fs.readdirSync(dir).filter((f) => f.startsWith(kind) && /^[a-z]+\d+_input$/.test(f)); } catch { continue; }
     for (const f of files) {
-      const v = num(path.join(dir, f));
+      let v = num(path.join(dir, f));
       if (v === null || Number.isNaN(v)) continue;
       const n = f.match(/\d+/)[0];
+      if (!v && n <= 2 && kind === 'fan' && chip === 'hp') v = hpFan(n);
       const label = read(path.join(dir, `${kind}${n}_label`)) || `${chip} ${n}`;
       out.push({ chip, label, [unit]: Math.round(v / perUnit * 10) / 10 });
     }
@@ -293,4 +302,4 @@ const server = http.createServer((req, res) => {
 });
 server.on('connection', (socket) => { if (!allowed(socket.remoteAddress)) socket.destroy(); });
 if (require.main === module) server.listen(PORT, HOST, () => console.log(`sysmon on http://${HOST}:${PORT}`));
-module.exports = { allowed, server }; // for test.js
+module.exports = { allowed, hpFan, server }; // for test.js
