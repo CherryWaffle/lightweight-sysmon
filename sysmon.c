@@ -1,4 +1,4 @@
-// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk and Docker containers.
+// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk, network and Docker containers.
 // Plain C, no libraries, no threads, no fork (so it also suits Linux without an MMU). Reads Linux's own files under
 // /proc and /sys, and only when the page asks: otherwise it sleeps in poll(). Build: cc -Os -s -o sysmon sysmon.c
 #define _GNU_SOURCE
@@ -288,6 +288,27 @@ static void disk(void) {
   out(",\"disk\":{\"total\":%llu,\"used\":%llu}", total, total - (u64)s.f_bavail * s.f_frsize);
 }
 
+// --- Network: bytes received and sent since startup; the page turns them into a speed ---
+// Only real network cards: what Docker's and Tailscale's virtual ones send leaves through a real one, and would count twice.
+// shortcut: a router passes the same bytes through several real cards, pick one by name if that ever matters.
+static void network(void) {
+  char line[256], name[16];
+  u64 down = 0, up = 0, rx, tx;
+  int cards = 0;
+  FILE *f = fopen("/proc/net/dev", "re");
+  while (f && fgets(line, sizeof line, f)) {
+    char path[48];
+    if (sscanf(line, " %15[^:]: %llu %*s %*s %*s %*s %*s %*s %*s %llu", name, &rx, &tx) != 3) continue;
+    snprintf(path, sizeof path, "/sys/class/net/%s/device", name);
+    if (access(path, F_OK)) continue;
+    down += rx;
+    up += tx;
+    cards++;
+  }
+  if (f) fclose(f);
+  if (cards) out(",\"net\":{\"down\":%llu,\"up\":%llu}", down, up);
+}
+
 // --- Docker containers: names from Docker's socket (every 10 s), RAM and CPU from each one's cgroup (cheap) ---
 // shortcut: the first 64 containers, raise MAX_CTR if you run more.
 #define MAX_CTR 64
@@ -498,6 +519,7 @@ static void sample(void) {
   sensors("fans", "fan", "rpm", 1);
   power(battery());
   disk();
+  network();
   docker();
   top_processes(ram);
   out("}");

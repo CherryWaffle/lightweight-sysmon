@@ -1,9 +1,9 @@
 # sysmon
 
-A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, Docker
-containers and the programs using the most RAM. Made to be opened on a phone.
+A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
+Docker containers and the programs using the most RAM. Made to be opened on a phone.
 
-- **Tiny.** One C file and one HTML page, built into a single program of about 45 KB. No packages, no libraries
+- **Tiny.** One C file and one HTML page, built into a single program of about 50 KB. No packages, no libraries
   beyond the C library.
 - **Light.** systemd counts about 0.7 MB of RAM for it on a 64-bit laptop.
 - **Asleep when nobody is looking.** It reads the numbers only when a page asks for them; there is no timer.
@@ -21,6 +21,7 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | Battery | charge %, and whether it is charging, discharging or plugged in; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
 | Power | watts being used now, a 2-minute graph, and the watts charging the battery; see [Watts](#watts) | - |
+| Download, Upload | the speed now, a 2-minute graph, and the total since startup; hidden if there is no network card. 1 MB/s is 8 Mbps | - |
 | Docker | each running container's RAM, memory limit and CPU (100% = one full core); hidden if there is no Docker | 80% / 95% of its limit |
 | Using the most RAM | the top 8 processes over 50 MB, or over 1% of RAM on computers with less than 5 GB | 10% / 20% of all RAM |
 

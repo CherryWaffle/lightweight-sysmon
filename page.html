@@ -113,6 +113,21 @@
     <svg class="spark" id="powerSpark" viewBox="0 0 120 44" preserveAspectRatio="none"><path fill="rgba(245,165,36,.15)"/><path fill="none" stroke="#f5a524" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
   </section>
 
+  <div class="tiles" id="net">
+    <section class="card">
+      <h2>Download</h2>
+      <div class="big" id="down">–<small>KB/s</small></div>
+      <div class="sub" id="downSub">–</div>
+      <svg class="spark" id="downSpark" viewBox="0 0 120 44" preserveAspectRatio="none"><path fill="rgba(91,157,255,.15)"/><path fill="none" stroke="#5b9dff" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+    </section>
+    <section class="card">
+      <h2>Upload</h2>
+      <div class="big" id="up">–<small>KB/s</small></div>
+      <div class="sub" id="upSub">–</div>
+      <svg class="spark" id="upSpark" viewBox="0 0 120 44" preserveAspectRatio="none"><path fill="rgba(91,157,255,.15)"/><path fill="none" stroke="#5b9dff" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+    </section>
+  </div>
+
   <section class="card" id="dockerCard">
     <h2>Docker <span id="dockerSum"></span></h2>
     <div class="rows" id="docker"></div>
@@ -136,8 +151,8 @@ function setBar(el, p, lv) { el.style.width = Math.min(100, p) + '%'; el.style.b
 function setBig(el, v, unit, lv) { el.innerHTML = `${v}<small>${unit}</small>`; el.className = 'big ' + (lv || ''); }
 function ago(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return 'up ' + (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + m + 'm'; }
 
-const cpuHistory = [], powerHistory = [];
-let powerOf = null;
+const cpuHistory = [], powerHistory = [], netHistory = { down: [], up: [] };
+let powerOf = null, lastNet = null;
 function spark(el, history, v, top) {
   history.push(v); if (history.length > 60) history.shift();
   const n = history.length, w = 120, h = 44, step = w / 59;
@@ -224,6 +239,19 @@ function render(d) {
   const flow = { Charging: 'Battery charging at', Discharging: 'Battery adding' }[d.battery?.status];
   $('powerBat').textContent = flow && d.battery.watts && pw?.of !== 'computer' ? `${flow} ${d.battery.watts.toFixed(1)} W`
     : pw?.of === 'processor' && d.battery?.status === 'Discharging' && !d.battery.plugged ? 'Whole computer: not known yet' : '';
+
+  $('net').style.display = d.net ? '' : 'none';
+  if (d.net) {
+    const s = lastNet ? (d.at - lastNet.at) / 1000 : 0;
+    for (const way of ['down', 'up']) {
+      $(way + 'Sub').textContent = `${size(d.net[way])} since startup`;
+      const rate = (d.net[way] - lastNet?.[way]) / s;
+      if (!(s > 0 && s < 30 && rate >= 0)) continue; // just opened, back after a while, or a card was unplugged
+      setBig($(way), rate >= MB ? (rate / MB).toFixed(1) : Math.round(rate / KB), rate >= MB ? 'MB/s' : 'KB/s');
+      spark($(way + 'Spark'), netHistory[way], rate, Math.max(100 * KB, ...netHistory[way], rate));
+    }
+    lastNet = { ...d.net, at: d.at };
+  }
 
   $('dockerCard').hidden = !('docker' in d);
   if (!('docker' in d)) { /* no Docker here */ }

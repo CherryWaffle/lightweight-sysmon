@@ -40,13 +40,17 @@ DOCKER_SOCK=/nonexistent SYSMON_HOST=127.0.0.1 SYSMON_PORT=5198 "$TMP/sysmon" & 
 sleep 1
 curl -sf http://127.0.0.1:5198/ | cmp - page.html
 curl -sf http://127.0.0.1:5198/api/stats | python3 -c '
-import json, sys
+import json, os, sys
 d = json.load(sys.stdin)
 assert 0 < d["ram"]["used"] <= d["ram"]["total"], d["ram"]
 assert len(d["cpu"]["cores"]) == d["cpu"]["count"] and all(0 <= c <= 100 for c in d["cpu"]["cores"]), d["cpu"]
 assert "docker" not in d
 assert all(f["rpm"] >= 0 and f["label"] for f in d["fans"]), d["fans"]
 assert (d.get("power") or {}).get("of") in (None, "computer", "processor"), d["power"]
+cards = [l.split(":") for l in open("/proc/net/dev") if os.path.exists("/sys/class/net/" + l.split(":")[0].strip() + "/device")]
+assert ("net" in d) == bool(cards)
+for way, column in ("down", 0), ("up", 8):
+    if cards: assert 0 <= sum(int(v.split()[column]) for _, v in cards) - d["net"][way] < 1e8, d["net"]
 assert d["uptime"] > 0 and d["disk"]["used"] <= d["disk"]["total"]'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5198/nope)" = 404 ]
 echo "all good"
