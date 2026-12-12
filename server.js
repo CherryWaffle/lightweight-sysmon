@@ -3,6 +3,7 @@
 // Plain Node (no packages). Reads Linux's own files under /proc and /sys; samples only while someone is looking.
 'use strict';
 const http = require('node:http');
+const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -200,6 +201,16 @@ setInterval(() => { if (Date.now() - lastSeen < IDLE_MS) sample(); }, EVERY_MS).
 
 const PAGE_HTML = fs.readFileSync(path.join(__dirname, 'page.html'));
 
+// There is no password, so only this computer, private networks (home Wi-Fi) and Tailscale get an answer.
+const PRIVATE = new net.BlockList();
+for (const [ip, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16],
+  ['100.64.0.0', 10]]) PRIVATE.addSubnet(ip, bits, 'ipv4'); // the last one is Tailscale
+for (const [ip, bits] of [['::1', 128], ['fe80::', 10], ['fc00::', 7]]) PRIVATE.addSubnet(ip, bits, 'ipv6');
+function allowed(address) {
+  const ip = (address || '').replace(/^::ffff:(?=\d+\.)/, '').replace(/%.*/, '');
+  return net.isIP(ip) !== 0 && PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4');
+}
+
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -214,4 +225,6 @@ const server = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'text/plain' });
   res.end('Not found');
 });
-server.listen(PORT, HOST, () => console.log(`sysmon on http://${HOST}:${PORT}`));
+server.on('connection', (socket) => { if (!allowed(socket.remoteAddress)) socket.destroy(); });
+if (require.main === module) server.listen(PORT, HOST, () => console.log(`sysmon on http://${HOST}:${PORT}`));
+module.exports = { allowed, server }; // for test.js

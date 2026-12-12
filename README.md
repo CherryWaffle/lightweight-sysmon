@@ -82,11 +82,15 @@ Environment=SYSMON_HOST=127.0.0.1
 
 ## Security
 
-There is no password and no HTTPS. Anyone who can reach the port sees the numbers, the computer's name, the container
+There is no password and no HTTPS. sysmon answers only this computer, private network addresses (such as home Wi-Fi) and
+Tailscale; every other address is refused. **Public Wi-Fi often uses private addresses too**, so people on the same
+network may still see the page. To answer only over Tailscale, set `SYSMON_HOST` to this computer's Tailscale address.
+
+Anyone who gets an answer sees the numbers, the computer's name, the container
 names and the top programs' names. For Node and Python programs that includes the script's file name, but never the
 full command line, which can hold passwords.
 
-Keep it to your home Wi-Fi and Tailscale, and do not forward the port on a router.
+Do not put it behind a reverse proxy without a password: the proxy counts as this computer. Do not forward the port on a router.
 
 ## How it works
 
