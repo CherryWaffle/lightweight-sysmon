@@ -1,4 +1,4 @@
-// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, battery, disk and Docker containers.
+// sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk and Docker containers.
 // Plain C, no libraries, no threads, no fork (so it also suits Linux without an MMU). Reads Linux's own files under
 // /proc and /sys, and only when the page asks: otherwise it sleeps in poll(). Build: cc -Os -s -o sysmon sysmon.c
 #define _GNU_SOURCE
@@ -136,12 +136,12 @@ static u64 memory(void) {
   return total * 1024;
 }
 
-// --- Temperatures (each /sys/class/hwmon sensor, in °C; the chip's own name and the sensor's label) ---
-static void temperatures(void) {
+// --- Temperatures (in °C) and fans (in RPM): each /sys/class/hwmon sensor, with the chip's own name and the sensor's label ---
+static void sensors(const char *list, const char *kind, const char *unit, double per_unit) {
   const char *sep = "";
   struct dirent *e, *t;
   DIR *d = opendir("/sys/class/hwmon"), *chip_dir;
-  out(",\"temps\":[");
+  out(",\"%s\":[", list);
   while (d && (e = readdir(d))) {
     char dir[288], chip[64], label[96];
     if (e->d_name[0] == '.') continue;
@@ -150,15 +150,16 @@ static void temperatures(void) {
     if (!(chip_dir = opendir(dir))) continue;
     while ((t = readdir(chip_dir))) {
       int n, end = 0;
-      long long milli;
-      if (sscanf(t->d_name, "temp%d_input%n", &n, &end) != 1 || !end || t->d_name[end]) continue;
-      if (!number(dir, t->d_name, &milli)) continue;
-      if (slurpf(label, sizeof label, "%s/temp%d_label", dir, n) <= 0) snprintf(label, sizeof label, "%s %d", chip, n);
+      char is[8];
+      long long v;
+      if (sscanf(t->d_name, "%7[a-z]%d_input%n", is, &n, &end) != 2 || !end || t->d_name[end] || strcmp(is, kind)) continue;
+      if (!number(dir, t->d_name, &v)) continue;
+      if (slurpf(label, sizeof label, "%s/%s%d_label", dir, kind, n) <= 0) snprintf(label, sizeof label, "%s %d", chip, n);
       out("%s{\"chip\":", sep);
       out_str(chip);
       out(",\"label\":");
       out_str(label);
-      out(",\"c\":%.1f}", milli / 1000.0);
+      out(",\"%s\":%.1f}", unit, v / per_unit);
       sep = ",";
     }
     closedir(chip_dir);
@@ -484,7 +485,8 @@ static void sample(void) {
   out(",\"uptime\":%.2f,\"load\":[%.2f,%.2f,%.2f],", up, load[0], load[1], load[2]);
   cpu();
   u64 ram = memory();
-  temperatures();
+  sensors("temps", "temp", "c", 1000);
+  sensors("fans", "fan", "rpm", 1);
   power(battery());
   disk();
   docker();

@@ -1,6 +1,6 @@
 # sysmon
 
-A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, battery, disk, Docker
+A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, Docker
 containers and the programs using the most RAM. Made to be opened on a phone.
 
 - **Tiny.** One C file and one HTML page, built into a single program of about 45 KB. No packages, no libraries
@@ -17,6 +17,7 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | RAM | used % and size; memory Linux can free on demand counts as free | 75% / 90% |
 | Swap | used % and size | 50% / 85% |
 | Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
+| Fans | each fan's speed in RPM; hidden if none is found. Some laptops always say 0, because Linux is not told the speed | - |
 | Battery | charge %, and whether it is charging, discharging or plugged in; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
 | Power | watts being used now, a 2-minute graph, and the watts charging the battery; see [Watts](#watts) | - |
