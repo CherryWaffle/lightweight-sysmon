@@ -78,14 +78,35 @@ function temperatures() {
 
 // --- Battery (the first BAT*): charge %, charging or not, power in watts ---
 function battery() {
-  let bat;
-  try { bat = fs.readdirSync('/sys/class/power_supply').find((d) => d.startsWith('BAT')); } catch { return null; }
+  const all = '/sys/class/power_supply';
+  let names;
+  try { names = fs.readdirSync(all).sort(); } catch { return null; }
+  const bat = names.find((d) => d.startsWith('BAT'));
   if (!bat) return null;
-  const dir = `/sys/class/power_supply/${bat}`;
+  const dir = `${all}/${bat}`;
   let uw = num(`${dir}/power_now`);
   if (uw === null) { const ua = num(`${dir}/current_now`); const uv = num(`${dir}/voltage_now`); if (ua !== null && uv !== null) uw = (ua * uv) / 1e6; }
-  const ac = fs.existsSync('/sys/class/power_supply/ADP1/online') ? num('/sys/class/power_supply/ADP1/online') === 1 : null;
-  return { percent: num(`${dir}/capacity`), status: read(`${dir}/status`), watts: uw === null ? null : Math.round(uw / 1e5) / 10, plugged: ac };
+  const mains = names.filter((d) => read(`${all}/${d}/type`) === 'Mains').map((d) => num(`${all}/${d}/online`)).filter((v) => v !== null);
+  const ac = mains.length ? mains.includes(1) : null;
+  return { percent: num(`${dir}/capacity`), status: read(`${dir}/status`), watts: uw === null ? null : Math.round(Math.abs(uw) / 1e5) / 10, plugged: ac }; // some report drawing as a negative number
+}
+
+// --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
+// energy counter, which only root can read unless you allow it: see the README). ---
+let lastEnergy = null; // { uj, at }
+function power(bat) {
+  if (bat && bat.status === 'Discharging' && !bat.plugged && bat.watts !== null) return { of: 'computer', watts: bat.watts };
+  const meters = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `/sys/class/powercap/intel-rapl:${i}`) // one per processor socket
+    .filter((d) => (read(`${d}/name`) || '').startsWith('package-'));
+  const values = meters.map((d) => num(`${d}/energy_uj`)).filter((v) => v !== null);
+  if (!values.length) return meters.length || bat ? null : undefined; // undefined: can never be measured, the page hides the card
+  const now = { uj: values.reduce((a, b) => a + b, 0), at: performance.now() };
+  const ms = lastEnergy ? now.at - lastEnergy.at : Infinity;
+  if (ms < 500) return { of: 'processor', watts: null }; // too short to measure
+  // No number when the last reading is old (nobody was looking) or the counter went back to 0.
+  const watts = ms < IDLE_MS && now.uj >= lastEnergy.uj ? Math.round((now.uj - lastEnergy.uj) / ms / 100) / 10 : null;
+  lastEnergy = now;
+  return { of: 'processor', watts };
 }
 
 // --- Disk (the root file system) ---
@@ -182,6 +203,7 @@ function topProcesses(n = 8) {
 let snapshot = null;
 let lastSeen = 0;
 function sample() {
+  const bat = battery();
   snapshot = {
     at: Date.now(),
     host: os.hostname(),
@@ -190,7 +212,8 @@ function sample() {
     cpu: { ...cpuUse(), model: os.cpus()[0]?.model ?? '', count: os.cpus().length },
     ...memory(),
     temps: temperatures(),
-    battery: battery(),
+    battery: bat,
+    power: power(bat),
     disk: disk(),
     docker: dockerStats(),
     top: topProcesses(),

@@ -18,6 +18,8 @@ server.listen(0, '127.0.0.1', async () => {
   const d = await (await get('/api/stats')).json();
   assert(d.ram.used > 0 && d.ram.used <= d.ram.total);
   assert.equal(d.cpu.cores.length, d.cpu.count);
+  assert(!('docker' in d) || Array.isArray(d.docker)); // the first answer comes before Docker's
+  assert([undefined, 'computer', 'processor'].includes(d.power?.of));
   console.log('all good');
   process.exit();
 });

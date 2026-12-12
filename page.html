@@ -58,7 +58,7 @@
     <h2>CPU <span id="cpuModel"></span></h2>
     <div class="big" id="cpu">–<small>%</small></div>
     <div class="sub" id="load">load –</div>
-    <svg class="spark" id="spark" viewBox="0 0 120 44" preserveAspectRatio="none"><path id="sparkFill" fill="rgba(91,157,255,.15)"/><path id="sparkLine" fill="none" stroke="#5b9dff" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+    <svg class="spark" id="spark" viewBox="0 0 120 44" preserveAspectRatio="none"><path fill="rgba(91,157,255,.15)"/><path fill="none" stroke="#5b9dff" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
     <div class="cores" id="cores"></div>
   </section>
 
@@ -98,6 +98,13 @@
     </section>
   </div>
 
+  <section class="card" id="powerCard">
+    <h2>Power <span id="powerOf"></span></h2>
+    <div class="big" id="power">–<small>W</small></div>
+    <div class="sub" id="powerSub"></div>
+    <svg class="spark" id="powerSpark" viewBox="0 0 120 44" preserveAspectRatio="none"><path fill="rgba(245,165,36,.15)"/><path fill="none" stroke="#f5a524" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+  </section>
+
   <section class="card" id="dockerCard">
     <h2>Docker <span id="dockerSum"></span></h2>
     <div class="rows" id="docker"></div>
@@ -121,14 +128,15 @@ function setBar(el, p, lv) { el.style.width = Math.min(100, p) + '%'; el.style.b
 function setBig(el, v, unit, lv) { el.innerHTML = `${v}<small>${unit}</small>`; el.className = 'big ' + (lv || ''); }
 function ago(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return 'up ' + (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + m + 'm'; }
 
-const history = [];
-function spark(v) {
+const cpuHistory = [], powerHistory = [];
+let powerOf = null;
+function spark(el, history, v, top) {
   history.push(v); if (history.length > 60) history.shift();
   const n = history.length, w = 120, h = 44, step = w / 59;
-  const pts = history.map((y, i) => [(i + 60 - n) * step, h - (y / 100) * (h - 2) - 1]);
+  const pts = history.map((y, i) => [(i + 60 - n) * step, h - (y / top) * (h - 2) - 1]);
   const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  $('sparkLine').setAttribute('d', line);
-  $('sparkFill').setAttribute('d', n > 1 ? `${line} L${pts[n - 1][0].toFixed(1)} ${h} L${pts[0][0].toFixed(1)} ${h} Z` : '');
+  el.children[1].setAttribute('d', line);
+  el.children[0].setAttribute('d', n > 1 ? `${line} L${pts[n - 1][0].toFixed(1)} ${h} L${pts[0][0].toFixed(1)} ${h} Z` : '');
 }
 
 function tempLevel(c) { return c >= 90 ? 'bad' : c >= 75 ? 'warn' : 'ok'; }
@@ -159,7 +167,7 @@ function render(d) {
   setBig($('cpu'), Math.round(c), '%', level(c, 70, 90));
   $('cpuModel').textContent = d.cpu.count + ' threads';
   $('load').textContent = 'load ' + d.load.map((x) => x.toFixed(2)).join(' · ');
-  spark(c);
+  spark($('spark'), cpuHistory, c, 100);
   const cores = $('cores');
   if (cores.children.length !== d.cpu.cores.length) cores.innerHTML = d.cpu.cores.map(() => '<i></i>').join('');
   d.cpu.cores.forEach((v, i) => { const el = cores.children[i]; el.style.height = Math.max(2, v) + '%'; el.style.background = v >= 90 ? 'var(--bad)' : v >= 70 ? 'var(--warn)' : 'var(--accent)'; });
@@ -191,6 +199,16 @@ function render(d) {
     setBig($('disk'), dp, '%', dl); setBar($('diskBar'), dp, dl);
     $('diskSub').textContent = `${size(d.disk.total - d.disk.used)} free`;
   }
+
+  $('powerCard').hidden = !('power' in d);
+  const pw = d.power;
+  if (pw?.of !== powerOf) { powerHistory.length = 0; powerOf = pw?.of; } // never mix two different measurements in one graph
+  if (pw?.watts != null) spark($('powerSpark'), powerHistory, pw.watts, Math.max(10, ...powerHistory, pw.watts));
+  $('powerSpark').style.display = powerHistory.length ? '' : 'none';
+  setBig($('power'), pw?.watts != null ? pw.watts.toFixed(1) : '–', 'W');
+  $('powerOf').textContent = !pw ? '' : pw.of === 'computer' ? 'whole computer' : 'processor only';
+  $('powerSub').textContent = !pw ? (d.battery ? 'Shown on battery; to see it while plugged in, see the README' : 'Needs a one-time permission: see the README')
+    : powerHistory.length ? `highest ${Math.max(...powerHistory).toFixed(1)} W in the last 2 minutes` : 'measuring…';
 
   $('dockerCard').hidden = !('docker' in d);
   if (!('docker' in d)) { /* no Docker here */ }

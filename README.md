@@ -18,6 +18,7 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
 | Battery | charge, charging or not, watts; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
+| Power | watts being used now, and a 2-minute graph; see [Watts](#watts) | - |
 | Docker | each running container's RAM, memory limit and CPU (100% = one full core); hidden if there is no Docker | 80% / 95% of its limit |
 | Using the most RAM | the top 8 processes over 50 MB, or over 1% of RAM on computers with less than 5 GB | 10% / 20% of all RAM |
 
@@ -56,6 +57,7 @@ systemd to keep it running while you are logged out.
 systemctl --user status sysmon       # is it running?
 journalctl --user -u sysmon          # its log
 systemctl --user restart sysmon      # after changing server.js or page.html
+node test.js                         # check it
 ```
 
 If you move or rename the folder, run `sh install.sh` again from the new place, then restart it.
@@ -79,6 +81,29 @@ The installer keeps `SYSMON_PORT` (`SYSMON_PORT=8080 sh install.sh`). For the ot
 [Service]
 Environment=SYSMON_HOST=127.0.0.1
 ```
+
+## Watts
+
+The Power card says what it is measuring:
+
+- **On battery: the whole computer**, as reported by the battery.
+- **Plugged in: the processor only.** Laptops do not report what the charger supplies. The screen, disk, Wi-Fi and any
+  separate graphics card are not included, so the real figure is higher.
+
+The processor's meter (RAPL, on Intel and many AMD processors) can be read only by root. To let your own user read it,
+run this once:
+
+```sh
+echo 'ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:?", RUN+="/bin/chgrp '"$(id -gn)"' /sys%p/energy_uj", RUN+="/bin/chmod g+r /sys%p/energy_uj"' | sudo tee /etc/udev/rules.d/90-sysmon-power.rules
+sudo udevadm control --reload
+sudo udevadm trigger --action=add --subsystem-match=powercap
+```
+
+Linux keeps it to root because very precise power readings can help a malicious program on the same computer guess
+secrets such as encryption keys (the "PLATYPUS" attack). Any program running as your user could then read it, so skip
+this on a computer you share or run untrusted programs on. To undo it, delete that file and restart the computer.
+
+Without a battery or a processor meter, the card is hidden.
 
 ## Security
 
@@ -116,4 +141,3 @@ curl -s http://localhost:5199/api/stats
   `docker ps`.
 - **A container shows "–" for RAM:** its cgroup was not found; see the Docker line under "Needs".
 - **"No sensors found":** Linux has no driver loaded for them. `sensors-detect` from `lm-sensors` can help.
-- **The battery never says "Plugged in":** only chargers Linux names `ADP1` are recognised.
