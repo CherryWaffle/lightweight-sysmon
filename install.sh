@@ -7,7 +7,7 @@ HERE=$(pwd)
 CC=${CC:-cc}
 command -v "${CC%% *}" >/dev/null || { echo "no C compiler found: install gcc"; exit 1; }
 $CC -Os -s -o sysmon sysmon.c
-if [ -f /etc/systemd/system/sysmon.service ]; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
+if systemctl cat sysmon 2>/dev/null | grep -q '^Description=sysmon: CPU'; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
   PID=$(systemctl show -p MainPID --value sysmon)
   [ "$PID" -gt 0 ] && kill "$PID"
   echo "built; the system service starts the new one in a few seconds"
@@ -25,6 +25,7 @@ ExecStart=$HERE/sysmon
 Environment=SYSMON_PORT=$PORT
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=yes
 # It needs very little: keep it that way.
 MemoryMax=16M
 Nice=10
