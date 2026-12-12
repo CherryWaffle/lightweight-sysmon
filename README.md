@@ -3,19 +3,19 @@
 A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
 Docker containers and the programs using the most RAM. Made to be opened on a phone. Not related to Microsoft's Sysmon.
 
-- **No packages.** Plain Node and one HTML page, under 650 lines together. Nothing to `npm install`, nothing to build.
-- **Light.** systemd counts about 12-20 MB of RAM for it (tools that include Node's shared files show about 55 MB).
-- **Idle when nobody is looking.** It stops sampling 30 seconds after the last page closes or the phone locks.
-- **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
-
-## What you see
-
 <p>
   <img src="screenshots/top.png" width="320" alt="The page on a phone: CPU with a graph, RAM, swap, temperatures, fans, battery and disk">
   <img src="screenshots/bottom.png" width="320" alt="Further down: power in watts, download and upload speed, Docker containers and the programs using the most RAM">
 </p>
 
 (The names and numbers in these pictures are made up.)
+
+- **No packages.** Plain Node and one HTML page, under 650 lines together. Nothing to `npm install`, nothing to build.
+- **Light.** systemd counts about 12-20 MB of RAM for it (tools that include Node's shared files show about 60 MB).
+- **Idle when nobody is looking.** It stops sampling 30 seconds after the last page closes or the phone locks.
+- **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
+
+## What you see
 
 | Card | Shows | Turns amber / red at |
 |------|-------|----------------------|
