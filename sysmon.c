@@ -168,9 +168,14 @@ static void temperatures(void) {
 }
 
 // --- Battery (the first BAT*): charge %, charging or not, power in watts; plugged in if any mains supply is on ---
-static void battery(void) {
+// Returns the watts being drawn when the computer runs on the battery alone, NOT_DRAWING, or NO_BATTERY.
+#define NOT_DRAWING -1
+#define NO_BATTERY -2
+static double battery(void) {
   char dir[288], bat[288] = "", type[16], status[32];
   long long v, ua, uv, plugged = -1;
+  double watts = 0;
+  int known = 1;
   struct dirent *e;
   DIR *d = opendir("/sys/class/power_supply");
   while (d && (e = readdir(d))) {
@@ -180,16 +185,44 @@ static void battery(void) {
       plugged = plugged == 1 || v == 1;
   }
   if (d) closedir(d);
-  if (!*bat) { out(",\"battery\":null"); return; }
+  if (!*bat) { out(",\"battery\":null"); return NO_BATTERY; }
   if (number(bat, "capacity", &v)) out(",\"battery\":{\"percent\":%lld", v);
   else out(",\"battery\":{\"percent\":null");
   slurpf(status, sizeof status, "%s/status", bat);
   out(",\"status\":");
   out_str(status);
-  if (number(bat, "power_now", &v)) out(",\"watts\":%.1f", v / 1e6);
-  else if (number(bat, "current_now", &ua) && number(bat, "voltage_now", &uv)) out(",\"watts\":%.1f", ua / 1e6 * uv / 1e6);
-  else out(",\"watts\":null");
+  if (number(bat, "power_now", &v)) watts = v / 1e6;
+  else if (number(bat, "current_now", &ua) && number(bat, "voltage_now", &uv)) watts = ua / 1e6 * uv / 1e6;
+  else known = 0;
+  if (watts < 0) watts = -watts; // some batteries report drawing as a negative number
+  if (known) out(",\"watts\":%.1f", watts); else out(",\"watts\":null");
   out(",\"plugged\":%s}", plugged < 0 ? "null" : plugged ? "true" : "false");
+  return known && plugged != 1 && !strcmp(status, "Discharging") ? watts : NOT_DRAWING;
+}
+
+// --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
+// energy counter, which only root can read unless you allow it: see the README). ---
+static void power(double drawn) {
+  static u64 last_uj, last_at;
+  u64 uj = 0, now = now_ms(CLOCK_MONOTONIC);
+  int found = 0, readable = 0;
+  char dir[48], name[32];
+  long long v;
+  if (drawn >= 0) { out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", drawn); return; }
+  for (int i = 0; i < 8; i++) { // one per processor socket
+    snprintf(dir, sizeof dir, "/sys/class/powercap/intel-rapl:%d", i);
+    if (slurpf(name, sizeof name, "%s/name", dir) <= 0 || strncmp(name, "package-", 8)) continue;
+    found = 1;
+    if (number(dir, "energy_uj", &v)) { uj += v; readable = 1; }
+  }
+  if (readable) {
+    // No number when the last reading is old (nobody was looking) or the counter went back to 0.
+    if (last_at && now > last_at && now - last_at < 30000 && uj >= last_uj)
+      out(",\"power\":{\"of\":\"processor\",\"watts\":%.1f}", (uj - last_uj) / 1e3 / (now - last_at));
+    else out(",\"power\":{\"of\":\"processor\",\"watts\":null}");
+    last_uj = uj;
+    last_at = now;
+  } else if (found || drawn == NOT_DRAWING) out(",\"power\":null"); // left out if it can never be measured
 }
 
 // --- Disk (the root file system) ---
@@ -407,7 +440,7 @@ static void sample(void) {
   cpu();
   u64 ram = memory();
   temperatures();
-  battery();
+  power(battery());
   disk();
   docker();
   top_processes(ram);

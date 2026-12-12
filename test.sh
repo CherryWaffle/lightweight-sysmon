@@ -35,6 +35,7 @@ d = json.load(sys.stdin)
 assert 0 < d["ram"]["used"] <= d["ram"]["total"], d["ram"]
 assert len(d["cpu"]["cores"]) == d["cpu"]["count"] and all(0 <= c <= 100 for c in d["cpu"]["cores"]), d["cpu"]
 assert "docker" not in d
+assert (d.get("power") or {}).get("of") in (None, "computer", "processor"), d["power"]
 assert d["uptime"] > 0 and d["disk"]["used"] <= d["disk"]["total"]'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5198/nope)" = 404 ]
 echo "all good"
