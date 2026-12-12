@@ -26,7 +26,7 @@ int main(void) {
 }
 EOF2
 ${CC:-cc} -I. -o "$TMP/allowed" "$TMP/allowed.c" && "$TMP/allowed"
-SYSMON_HOST=127.0.0.1 SYSMON_PORT=5198 "$TMP/sysmon" & PID=$!
+DOCKER_SOCK=/nonexistent SYSMON_HOST=127.0.0.1 SYSMON_PORT=5198 "$TMP/sysmon" & PID=$!
 sleep 1
 curl -sf http://127.0.0.1:5198/ | cmp - page.html
 curl -sf http://127.0.0.1:5198/api/stats | python3 -c '
@@ -34,6 +34,7 @@ import json, sys
 d = json.load(sys.stdin)
 assert 0 < d["ram"]["used"] <= d["ram"]["total"], d["ram"]
 assert len(d["cpu"]["cores"]) == d["cpu"]["count"] and all(0 <= c <= 100 for c in d["cpu"]["cores"]), d["cpu"]
+assert "docker" not in d
 assert d["uptime"] > 0 and d["disk"]["used"] <= d["disk"]["total"]'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5198/nope)" = 404 ]
 echo "all good"

@@ -98,7 +98,7 @@
     </section>
   </div>
 
-  <section class="card">
+  <section class="card" id="dockerCard">
     <h2>Docker <span id="dockerSum"></span></h2>
     <div class="rows" id="docker"></div>
   </section>
@@ -192,7 +192,9 @@ function render(d) {
     $('diskSub').textContent = `${size(d.disk.total - d.disk.used)} free`;
   }
 
-  if (d.docker === null) { $('docker').innerHTML = '<div class="empty">Cannot reach Docker</div>'; $('dockerSum').textContent = ''; }
+  $('dockerCard').hidden = !('docker' in d);
+  if (!('docker' in d)) { /* no Docker here */ }
+  else if (d.docker === null) { $('docker').innerHTML = '<div class="empty">Cannot reach Docker</div>'; $('dockerSum').textContent = ''; }
   else if (!d.docker.length) { $('docker').innerHTML = '<div class="empty">No containers running</div>'; $('dockerSum').textContent = ''; }
   else {
     const total = d.docker.reduce((a, x) => a + (x.mem || 0), 0);

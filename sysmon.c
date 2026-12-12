@@ -210,7 +210,7 @@ struct container {
   double cpu;
 };
 static struct container *ctr;
-static int ctr_count = -1; // -1: no access to Docker
+static int ctr_count = -1; // -1: no access to Docker, -2: no Docker here
 
 static int find_cgroup(const char *id, const char *dir, int depth, char *found, size_t size) {
   char path[192];
@@ -286,7 +286,7 @@ static void refresh_containers(void) {
     free(list);
     free(ctr);
     ctr = NULL;
-    ctr_count = -1;
+    ctr_count = access(a.sun_path, F_OK) && errno == ENOENT ? -2 : -1;
     return;
   }
   int n = s.count > MAX_CTR ? MAX_CTR : s.count;
@@ -310,6 +310,7 @@ static void docker(void) {
   char buf[4096];
   u64 now = now_ms(CLOCK_MONOTONIC);
   if (!asked || now - asked > 10000) { refresh_containers(); asked = now; }
+  if (ctr_count == -2) return; // the page hides the card
   if (ctr_count < 0) { out(",\"docker\":null"); return; }
   for (int i = 0; i < ctr_count; i++) {
     struct container *x = &ctr[i];

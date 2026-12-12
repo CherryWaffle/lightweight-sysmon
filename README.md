@@ -19,7 +19,7 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
 | Battery | charge, charging or not, watts; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
-| Docker | each running container's RAM, memory limit and CPU (100% = one full core) | 80% / 95% of its limit |
+| Docker | each running container's RAM, memory limit and CPU (100% = one full core); hidden if there is no Docker | 80% / 95% of its limit |
 | Using the most RAM | the top 8 processes over 50 MB, or over 1% of RAM on computers with less than 5 GB | 10% / 20% of all RAM |
 
 A container without a memory limit turns amber at 15% and red at 25% of the computer's RAM.
@@ -135,6 +135,7 @@ curl -s http://localhost:5199/api/stats
 
 - **The phone cannot connect:** check that both are on the same network. If the firewall is on:
   `sudo ufw allow 5199/tcp`.
-- **"Cannot reach Docker":** Docker is not running, or your user cannot use it. Check with `docker ps`.
+- **"Cannot reach Docker", or no Docker card:** Docker is not running, or your user cannot use it. Check with
+  `docker ps`.
 - **A container shows "–" for RAM:** its cgroup was not found; see the Docker line under "Needs".
 - **"No sensors found":** Linux has no driver loaded for them. `sensors-detect` from `lm-sensors` can help.
