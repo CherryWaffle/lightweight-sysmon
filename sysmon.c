@@ -431,6 +431,21 @@ static void respond(int fd, const char *request) {
   } else answer(fd, "404 Not Found", "text/plain", "Not found", 9);
 }
 
+// There is no password, so only this computer, private networks (home Wi-Fi) and Tailscale get an answer.
+static int allowed(const struct sockaddr_storage *from) {
+  const struct sockaddr_in *a4 = (const struct sockaddr_in *)from;
+  const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)from;
+  const unsigned char *b = (const unsigned char *)&a4->sin_addr;
+  if (from->ss_family == AF_INET6) {
+    b = a6->sin6_addr.s6_addr;
+    if (!IN6_IS_ADDR_V4MAPPED(&a6->sin6_addr))
+      return IN6_IS_ADDR_LOOPBACK(&a6->sin6_addr) || IN6_IS_ADDR_LINKLOCAL(&a6->sin6_addr) || (b[0] & 0xfe) == 0xfc;
+    b += 12;
+  } else if (from->ss_family != AF_INET) return 0;
+  return b[0] == 127 || b[0] == 10 || (b[0] == 172 && (b[1] & 0xf0) == 16) || (b[0] == 192 && b[1] == 168)
+      || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && (b[1] & 0xc0) == 64); // the last one is Tailscale
+}
+
 static int listen_on(const char *host, int port) {
   struct sockaddr_in a4 = { .sin_family = AF_INET, .sin_port = htons(port) };
   struct sockaddr_in6 a6 = { .sin6_family = AF_INET6, .sin6_port = htons(port) };
@@ -478,8 +493,11 @@ int main(void) {
       if (done) { close(p[i].fd); p[i] = p[n]; c[i] = c[n--]; }
     }
     if (!(p[0].revents & POLLIN)) continue;
-    int fd = accept4(p[0].fd, NULL, NULL, SOCK_CLOEXEC);
+    struct sockaddr_storage from = {0};
+    socklen_t from_len = sizeof from;
+    int fd = accept4(p[0].fd, (struct sockaddr *)&from, &from_len, SOCK_CLOEXEC);
     if (fd < 0) continue;
+    if (!allowed(&from)) { close(fd); continue; }
     struct timeval wait = { 2, 0 };
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
     int i = n + 1;

@@ -5,6 +5,27 @@ cd "$(dirname "$0")"
 TMP=$(mktemp -d)
 trap 'kill $PID 2>/dev/null; rm -rf "$TMP"' EXIT
 ${CC:-cc} -Wall -Wextra -Os -o "$TMP/sysmon" sysmon.c
+cat > "$TMP/allowed.c" <<'EOF2'
+#define main sysmon_main
+#include "sysmon.c"
+#undef main
+static int ok(const char *ip) {
+  struct sockaddr_storage s = {0};
+  s.ss_family = strchr(ip, ':') ? AF_INET6 : AF_INET;
+  void *to = strchr(ip, ':') ? (void *)&((struct sockaddr_in6 *)&s)->sin6_addr : (void *)&((struct sockaddr_in *)&s)->sin_addr;
+  if (inet_pton(s.ss_family, ip, to) != 1) abort();
+  return allowed(&s);
+}
+int main(void) {
+  const char *yes[] = { "127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.2", "169.254.1.1", "100.64.0.1",
+                        "100.127.255.255", "::1", "fe80::1", "fd7a:115c:a1e0::1", "::ffff:192.168.1.2" };
+  const char *no[] = { "8.8.8.8", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "169.253.0.1", "100.63.255.255",
+                       "100.128.0.1", "0.0.0.0", "::", "2001:db8::1", "fec0::1", "::ffff:8.8.8.8" };
+  for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) if (!ok(yes[i])) { printf("refused %s\n", yes[i]); return 1; }
+  for (size_t i = 0; i < sizeof no / sizeof *no; i++) if (ok(no[i])) { printf("allowed %s\n", no[i]); return 1; }
+}
+EOF2
+${CC:-cc} -I. -o "$TMP/allowed" "$TMP/allowed.c" && "$TMP/allowed"
 SYSMON_HOST=127.0.0.1 SYSMON_PORT=5198 "$TMP/sysmon" & PID=$!
 sleep 1
 curl -sf http://127.0.0.1:5198/ | cmp - page.html
