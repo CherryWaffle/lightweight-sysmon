@@ -171,7 +171,7 @@ static void temperatures(void) {
 // the real change over the last 30-90 s is used. Returns -1 while that is still being measured.
 static double check_watts(const char *bat, int charging, double claimed) {
   static struct { long long fuel; double claimed; int steps; u64 at; } now, newer, older; // fuel and claimed in uWh (or uAh)
-  static int was_charging, wrong;
+  static int was_charging, wrong[2]; // a battery can be right while charging and wrong while discharging
   long long fuel, uv;
   double volts = 1;
   u64 t = now_ms(CLOCK_MONOTONIC);
@@ -188,11 +188,11 @@ static double check_watts(const char *bat, int charging, double claimed) {
   now.steps += fuel != now.fuel;
   now.fuel = fuel;
   now.at = t;
-  double ms = t - older.at, result = wrong ? -1 : claimed;
+  double ms = t - older.at, result = wrong[charging] ? -1 : claimed;
   if (ms >= 30000 && now.steps - older.steps >= 5) { // fewer steps: the charge is reported too coarsely to judge by
     double real = llabs(fuel - older.fuel) * volts * 3.6 / ms, said = (now.claimed - older.claimed) * 3.6 / ms;
-    wrong = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
-    result = wrong ? real : claimed;
+    wrong[charging] = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
+    result = wrong[charging] ? real : claimed;
   }
   if (t - newer.at >= 45000) { older = newer; newer = now; }
   return result;
