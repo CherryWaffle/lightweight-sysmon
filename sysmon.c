@@ -468,7 +468,8 @@ static void process_name(int pid, char *name, size_t size) {
     if (strcmp(comm, runners[i])) continue;
     int n = slurpf(args, sizeof args, "/proc/%d/cmdline", pid);
     for (char *a = args + strlen(args) + 1; a < args + n; a += strlen(a) + 1) {
-      if (!*a || *a == '-') continue;
+      if (!*a || !strcmp(a, "-u") || !strcmp(a, "-m") || (!strncmp(a, "--", 2) && strchr(a, '='))) continue;
+      if (*a == '-') return; // what follows can be code (-c, -e) or an option's value: either can hold a password
       char *base = strrchr(a, '/') ? strrchr(a, '/') + 1 : a;
       snprintf(name, size, "%s · %.40s", comm, strncmp(base, "cli-default.", 12) ? base : "tsup");
       return;
@@ -532,9 +533,33 @@ static void answer(int fd, const char *status, const char *type, const char *bod
                    "Cache-Control: no-store\r\nConnection: close\r\n\r\n", status, type, len);
   if (send(fd, head, n, MSG_NOSIGNAL | MSG_MORE) == n) send(fd, body, len, MSG_NOSIGNAL);
 }
+// A website can point its own name at this computer and read the page through your browser ("DNS rebinding"). So only IP
+// addresses and names that no website can have get an answer: those without a dot, and home network and Tailscale ones.
+static int local_name(const char *request) {
+  static const char *const endings[] = { ".local", ".lan", ".home.arpa", ".internal", ".ts.net" };
+  char name[256];
+  struct in_addr ip;
+  const char *h = strcasestr(request, "\nHost:");
+  if (!h) return 0;
+  h += 6;
+  h += strspn(h, " \t");
+  size_t n = strcspn(h, ":\r\n");
+  if (*h == '[') return 1; // an IPv6 address
+  if (!n || !h[n] || n >= sizeof name) return 0; // none, or cut short
+  memcpy(name, h, n);
+  name[n] = 0;
+  if (!strchr(name, '.') || inet_pton(AF_INET, name, &ip) == 1) return 1;
+  for (size_t i = 0; i < sizeof endings / sizeof *endings; i++) {
+    size_t e = strlen(endings[i]);
+    if (n > e && !strcasecmp(name + n - e, endings[i])) return 1;
+  }
+  return 0;
+}
 static void respond(int fd, const char *request) {
+  static const char refused[] = "Open sysmon by this computer's IP address or its local name (see Security in the README)\n";
   static u64 sampled;
-  if (!strncmp(request, "GET / ", 6) || !strncmp(request, "GET /index.html ", 16)) {
+  if (!local_name(request)) answer(fd, "403 Forbidden", "text/plain", refused, sizeof refused - 1);
+  else if (!strncmp(request, "GET / ", 6) || !strncmp(request, "GET /index.html ", 16)) {
     answer(fd, "200 OK", "text/html; charset=utf-8", page_html, page_html_end - page_html);
   } else if (!strncmp(request, "GET /api/stats ", 15)) {
     u64 now = now_ms(CLOCK_MONOTONIC);
@@ -582,7 +607,8 @@ int main(void) {
   const char *host = getenv("SYSMON_HOST"), *port_text = getenv("SYSMON_PORT");
   int port = port_text && *port_text ? atoi(port_text) : 5199, n = 0;
   struct pollfd p[CLIENTS + 1];
-  struct { u64 since; int len, bytes, end; char line[32]; } c[CLIENTS + 1]; // end: how much of \r\n\r\n was seen
+  struct { u64 since; int len, bytes, end; char head[320]; } c[CLIENTS + 1]; // head: up to the Host line, which
+  // browsers send first; end: how much of \r\n\r\n was seen
   if (!host || !*host) host = "0.0.0.0";
   if (port < 1 || port > 65535) { fprintf(stderr, "sysmon: SYSMON_PORT must be 1-65535\n"); return 1; }
   p[0].fd = listen_on(host, port);
@@ -597,11 +623,11 @@ int main(void) {
       ssize_t r = p[i].revents ? recv(p[i].fd, buf, sizeof buf, MSG_DONTWAIT) : -1;
       if (p[i].revents && (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR))) done = 1;
       for (ssize_t k = 0; k < r && c[i].end < 4; k++) {
-        if (c[i].len < (int)sizeof c[i].line - 1) c[i].line[c[i].len++] = buf[k];
+        if (c[i].len < (int)sizeof c[i].head - 1) c[i].head[c[i].len++] = buf[k];
         c[i].end = buf[k] == "\r\n\r\n"[c[i].end] ? c[i].end + 1 : buf[k] == '\r';
       }
       if (r > 0 && (c[i].bytes += r) > 65536) done = 1;
-      if (c[i].end == 4) { c[i].line[c[i].len] = 0; respond(p[i].fd, c[i].line); done = 1; }
+      if (c[i].end == 4) { c[i].head[c[i].len] = 0; respond(p[i].fd, c[i].head); done = 1; }
       if (done) { close(p[i].fd); p[i] = p[n]; c[i] = c[n--]; }
     }
     if (!(p[0].revents & POLLIN)) continue;
