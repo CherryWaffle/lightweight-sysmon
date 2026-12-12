@@ -7,6 +7,12 @@ HERE=$(pwd)
 CC=${CC:-cc}
 command -v "${CC%% *}" >/dev/null || { echo "no C compiler found: install gcc"; exit 1; }
 $CC -Os -s -o sysmon sysmon.c
+if [ -f /etc/systemd/system/sysmon.service ]; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
+  PID=$(systemctl show -p MainPID --value sysmon)
+  [ "$PID" -gt 0 ] && kill "$PID"
+  echo "built; the system service starts the new one in a few seconds"
+  exit
+fi
 PORT=${SYSMON_PORT:-5199}
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/sysmon.service" <<EOF

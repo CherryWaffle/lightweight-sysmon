@@ -136,6 +136,14 @@ static u64 memory(void) {
   return total * 1024;
 }
 
+// Many HP laptops always tell Linux 0 RPM. After hp-fans.sh, systemd opens the chip that runs the fans (read-only) as file 3;
+// it keeps how long a turn takes, so a lower number is a faster fan. 245760 comes from the BIOS of other HP laptops.
+static long long hp_fan(int n) {
+  unsigned char turn;
+  if (!getenv("LISTEN_FDS") || pread(3, &turn, 1, n == 1 ? 0x95 : 0x83) != 1 || !turn || turn == 255) return 0;
+  return 245760 / turn;
+}
+
 // --- Temperatures (in °C) and fans (in RPM): each /sys/class/hwmon sensor, with the chip's own name and the sensor's label ---
 static void sensors(const char *list, const char *kind, const char *unit, double per_unit) {
   const char *sep = "";
@@ -154,6 +162,7 @@ static void sensors(const char *list, const char *kind, const char *unit, double
       long long v;
       if (sscanf(t->d_name, "%7[a-z]%d_input%n", is, &n, &end) != 2 || !end || t->d_name[end] || strcmp(is, kind)) continue;
       if (!number(dir, t->d_name, &v)) continue;
+      if (!v && n <= 2 && !strcmp(kind, "fan") && !strcmp(chip, "hp")) v = hp_fan(n);
       if (slurpf(label, sizeof label, "%s/%s%d_label", dir, kind, n) <= 0) snprintf(label, sizeof label, "%s %d", chip, n);
       out("%s{\"chip\":", sep);
       out_str(chip);

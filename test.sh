@@ -23,6 +23,16 @@ int main(void) {
                        "100.128.0.1", "0.0.0.0", "::", "2001:db8::1", "fec0::1", "::ffff:8.8.8.8" };
   for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) if (!ok(yes[i])) { printf("refused %s\n", yes[i]); return 1; }
   for (size_t i = 0; i < sizeof no / sizeof *no; i++) if (ok(no[i])) { printf("allowed %s\n", no[i]); return 1; }
+  unsigned char chip[256] = {0}; // a made-up HP fan chip
+  chip[0x95] = 102;
+  FILE *f = tmpfile();
+  fwrite(chip, 1, sizeof chip, f);
+  fflush(f);
+  dup2(fileno(f), 3);
+  unsetenv("LISTEN_FDS");
+  if (hp_fan(1)) { puts("read the fan chip without being given it"); return 1; }
+  setenv("LISTEN_FDS", "1", 1);
+  if (hp_fan(1) != 2409 || hp_fan(2)) { puts("wrong fan speed"); return 1; }
 }
 EOF2
 ${CC:-cc} -I. -o "$TMP/allowed" "$TMP/allowed.c" && "$TMP/allowed"
