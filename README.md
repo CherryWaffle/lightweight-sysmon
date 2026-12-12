@@ -40,6 +40,10 @@ cc -Os -s -o sysmon sysmon.c
 ./sysmon                # http://<this computer's IP>:5199
 ```
 
+**Easier setup, if you already have Node (18.15 or newer):** the [`node-version`](https://github.com/CherryWaffle/lightweight-sysmon/tree/node-version)
+branch has nothing to build, but uses about 12-20 MB of RAM. Get it with
+`git clone -b node-version https://github.com/CherryWaffle/lightweight-sysmon.git`, then run `node server.js`.
+
 Start it now and on every login (a systemd user service, no `sudo`):
 
 ```sh
