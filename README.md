@@ -3,9 +3,10 @@
 A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, battery, disk, Docker
 containers and the programs using the most RAM. Made to be opened on a phone.
 
-- **No packages.** Plain Node and one HTML page, under 500 lines together. Nothing to `npm install`, nothing to build.
-- **Light.** systemd counts about 12-20 MB of RAM for it (tools that include Node's shared files show about 55 MB).
-- **Idle when nobody is looking.** It stops sampling 30 seconds after the last page closes or the phone locks.
+- **Tiny.** One C file and one HTML page, built into a single program of about 45 KB. No packages, no libraries
+  beyond the C library.
+- **Light.** systemd counts about 0.7 MB of RAM for it on a 64-bit laptop.
+- **Asleep when nobody is looking.** It reads the numbers only when a page asks for them; there is no timer.
 - **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
 
 ## What you see
@@ -19,23 +20,24 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | Battery | charge, charging or not, watts; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
 | Docker | each running container's RAM, memory limit and CPU (100% = one full core) | 80% / 95% of its limit |
-| Using the most RAM | the top 8 processes over 50 MB | 10% / 20% of all RAM |
+| Using the most RAM | the top 8 processes over 50 MB, or over 1% of RAM on computers with less than 5 GB | 10% / 20% of all RAM |
 
 A container without a memory limit turns amber at 15% and red at 25% of the computer's RAM.
 
 ## Needs
 
 - Linux. The installer also needs systemd.
-- Node 18.15 or newer.
-- For the Docker card: cgroup v2 with Docker's systemd driver (the default on current distributions), and a user
-  that can use Docker without `sudo`. Without Docker, the other cards still work.
+- A C compiler (`gcc` or `clang`) to build it. The built program needs nothing else.
+- For the Docker card: cgroup v2 (the default on current distributions), and a user that can use Docker without
+  `sudo`. Without Docker, the other cards still work.
 
 ## Run it
 
 ```sh
 git clone https://github.com/CherryWaffle/lightweight-sysmon.git
 cd lightweight-sysmon
-node server.js          # http://<this computer's IP>:5199
+cc -Os -s -o sysmon sysmon.c
+./sysmon                # http://<this computer's IP>:5199
 ```
 
 Start it now and on every login (a systemd user service, no `sudo`):
@@ -47,18 +49,35 @@ sh install.sh
 It prints the addresses to open: at home, use the Wi-Fi one; from anywhere, use the Tailscale one (100.x.x.x) if you
 have Tailscale. On the phone, "Add to Home Screen" makes it open like an app.
 
-The service is limited to 96 MB of RAM, runs at low priority and restarts if it crashes. The installer also asks
+The service is limited to 16 MB of RAM, runs at low priority and restarts if it crashes. The installer also asks
 systemd to keep it running while you are logged out.
+
+## Small boards and other computers
+
+Build on one computer, copy the one file `sysmon` to another. For a different processor, name its compiler, and add
+`-static` so it does not depend on the other computer's C library:
+
+```sh
+aarch64-linux-gnu-gcc -static -Os -s -o sysmon sysmon.c      # for example, a 64-bit Raspberry Pi
+```
+
+It uses no threads and never forks, so it is written to suit Linux without an MMU too, such as an ESP32-S3 with 8 MB of
+PSRAM. Build it with the toolchain that built the board's Linux (Buildroot, for example). The board needs `/proc` and
+working networking; cards whose files are missing stay empty. Without systemd, start `./sysmon &` from the board's
+startup script.
+
+**Tested so far only on 64-bit Intel Linux.** Reports from other boards are welcome.
 
 ## Look after it
 
 ```sh
 systemctl --user status sysmon       # is it running?
 journalctl --user -u sysmon          # its log
-systemctl --user restart sysmon      # after changing server.js or page.html
+sh install.sh                        # build and restart, after changing sysmon.c or page.html
+./test.sh                            # build and check it (needs curl and python3)
 ```
 
-If you move or rename the folder, run `sh install.sh` again from the new place, then restart it.
+If you move or rename the folder, run `sh install.sh` again from the new place.
 
 Remove it: `systemctl --user disable --now sysmon && rm ~/.config/systemd/user/sysmon.service`
 
@@ -69,7 +88,7 @@ Environment variables, read when it starts:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `SYSMON_PORT` | `5199` | the port |
-| `SYSMON_HOST` | `0.0.0.0` | the address to listen on; `127.0.0.1` means this computer only |
+| `SYSMON_HOST` | `0.0.0.0` | the IP address to listen on; `127.0.0.1` means this computer only |
 | `DOCKER_SOCK` | `/var/run/docker.sock` | Docker's socket |
 
 The installer keeps `SYSMON_PORT` (`SYSMON_PORT=8080 sh install.sh`). For the others, run
@@ -90,13 +109,13 @@ Keep it to your home Wi-Fi and Tailscale, and do not forward the port on a route
 
 ## How it works
 
-- `server.js` serves the page at `/` and the numbers as JSON at `/api/stats`. While someone is looking, it samples
-  every 2 seconds.
-- `page.html` is the whole page: styles, script and graph. It asks for new numbers every 2 seconds, only while it is
-  on screen.
+- `sysmon.c` serves the page at `/` and the numbers as JSON at `/api/stats`. It samples when asked, at most once a
+  second however many phones are watching.
+- `page.html` is the whole page: styles, script and graph. It is put inside the program when that is built. It asks
+  for new numbers every 2 seconds, only while it is on screen.
 - Docker's socket is asked only for the list of containers, at most every 10 seconds. Their RAM and CPU come from
   cgroup files, which is much cheaper than `docker stats`.
-- `install.sh` writes and starts the systemd user service.
+- `install.sh` builds the program, then writes and starts the systemd user service.
 
 The JSON works for scripts too. Sizes are in bytes:
 
@@ -111,4 +130,3 @@ curl -s http://localhost:5199/api/stats
 - **"Cannot reach Docker":** Docker is not running, or your user cannot use it. Check with `docker ps`.
 - **A container shows "–" for RAM:** its cgroup was not found; see the Docker line under "Needs".
 - **"No sensors found":** Linux has no driver loaded for them. `sensors-detect` from `lm-sensors` can help.
-- **The battery never says "Plugged in":** only chargers Linux names `ADP1` are recognised.
