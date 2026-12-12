@@ -128,12 +128,12 @@ function findCgroup(id, dir = '/sys/fs/cgroup', depth = 0) {
 }
 async function refreshContainers() {
   const list = await dockerGet('/containers/json');
-  if (!Array.isArray(list)) { containers = null; return; }
+  if (!Array.isArray(list)) { containers = fs.existsSync(SOCK) ? null : undefined; return; }
   containers = list.map((c) => ({ id: c.Id, name: (c.Names?.[0] || c.Id.slice(0, 12)).replace(/^\//, ''), state: c.Status }));
   containersAt = Date.now();
 }
 function dockerStats() {
-  if (containers === null) return null; // no access to Docker
+  if (!containers) return containers; // null: no access to Docker; undefined: no Docker here, the page hides the card
   const now = Date.now();
   return containers.map((c) => {
     if (!cgroupOf.has(c.id)) cgroupOf.set(c.id, findCgroup(c.id));
@@ -162,11 +162,12 @@ function topProcesses(n = 8) {
   let pids = [];
   try { pids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { return []; }
   const all = [];
+  const least = Math.min(50 * 1024 * 1024, os.totalmem() / 100);
   for (const pid of pids) {
     const statm = read(`/proc/${pid}/statm`);
     if (!statm) continue;
     const rss = Number(statm.split(' ')[1]) * PAGE;
-    if (rss < 50 * 1024 * 1024) continue; // under 50 MB: not worth listing
+    if (rss < least) continue; // not worth listing
     let name = read(`/proc/${pid}/comm`) || pid;
     if (RUNNERS.has(name)) {
       const args = (read(`/proc/${pid}/cmdline`) || '').split('\0').slice(1);
