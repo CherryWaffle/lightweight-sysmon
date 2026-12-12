@@ -236,28 +236,38 @@ static double battery(void) {
 
 // --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
 // energy counter, which only root can read unless you allow it: see the README). ---
-static void power(double drawn) {
-  static u64 last_uj, last_at;
-  u64 uj = 0, now = now_ms(CLOCK_MONOTONIC);
-  int found = 0, readable = 0;
+// Adds up the meters, one per processor socket. Returns 1, 0 if they may not be read, or -1 if there are none.
+static int processor_energy(u64 *uj) {
   char dir[48], name[32];
   long long v;
-  if (drawn >= 0) { out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", drawn); return; }
-  if (drawn == MEASURING) { out(",\"power\":{\"of\":\"computer\",\"watts\":null}"); return; }
-  for (int i = 0; i < 8; i++) { // one per processor socket
+  int result = -1;
+  *uj = 0;
+  for (int i = 0; i < 8; i++) {
     snprintf(dir, sizeof dir, "/sys/class/powercap/intel-rapl:%d", i);
     if (slurpf(name, sizeof name, "%s/name", dir) <= 0 || strncmp(name, "package-", 8)) continue;
-    found = 1;
-    if (number(dir, "energy_uj", &v)) { uj += v; readable = 1; }
+    if (number(dir, "energy_uj", &v)) { *uj += v; result = 1; }
+    else if (result < 0) result = 0;
   }
-  if (readable) {
-    // No number when the last reading is old (nobody was looking) or the counter went back to 0.
-    if (last_at && now > last_at && now - last_at < 30000 && uj >= last_uj)
-      out(",\"power\":{\"of\":\"processor\",\"watts\":%.1f}", (uj - last_uj) / 1e3 / (now - last_at));
-    else out(",\"power\":{\"of\":\"processor\",\"watts\":null}");
+  return result;
+}
+static void power(double drawn) {
+  static u64 last_uj, last_at;
+  u64 uj, now = now_ms(CLOCK_MONOTONIC);
+  if (drawn >= 0) { out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", drawn); return; }
+  int meter = processor_energy(&uj);
+  if (meter == 1) { // also while the battery is being measured: better than nothing to show
+    if (!last_at || now - last_at >= 30000 || uj < last_uj) { // the page was just opened, or the counter went back to 0
+      last_uj = uj;
+      last_at = now;
+      usleep(100000);
+      processor_energy(&uj);
+      now = now_ms(CLOCK_MONOTONIC);
+    }
+    out(",\"power\":{\"of\":\"processor\",\"watts\":%.1f}", uj > last_uj ? (uj - last_uj) / 1e3 / (now - last_at) : 0);
     last_uj = uj;
     last_at = now;
-  } else if (found || drawn == NOT_DRAWING) out(",\"power\":null"); // left out if it can never be measured
+  } else if (drawn == MEASURING) out(",\"power\":{\"of\":\"computer\",\"watts\":null}");
+  else if (meter == 0 || drawn == NOT_DRAWING) out(",\"power\":null"); // left out if it can never be measured
 }
 
 // --- Disk (the root file system) ---
