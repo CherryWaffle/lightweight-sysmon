@@ -8,8 +8,16 @@ HERE=$(pwd)
 grep -qx hp /sys/class/hwmon/*/name || { echo "this is not an HP laptop that needs it"; exit 1; }
 # The same command as your own service: with sudo, node is often not found.
 START=$(sed -n 's/^ExecStart=//p' "$(getent passwd "$SUDO_USER" | cut -d: -f6)/.config/systemd/user/sysmon.service" 2>/dev/null) || true
-case $START in *" $HERE/server.js") ;; *) echo "run sh install.sh first (without sudo)"; exit 1 ;; esac
-PORT=${SYSMON_PORT:-5199}
+case $START in /*" $HERE/server.js") ;; *) echo "run sh install.sh first (without sudo)"; exit 1 ;; esac
+if systemctl cat sysmon >/dev/null 2>&1 && ! systemctl cat sysmon | grep -q '^Description=sysmon: CPU'; then
+  echo "another program already has a service called sysmon (Microsoft's Sysmon does): not replacing it"; exit 1
+fi
+# Keep your own service's settings: its port, and SYSMON_HOST if you limited who can open the page.
+SET=$(systemctl --user -M "$SUDO_USER@" show -p Environment --value sysmon) || { echo "cannot read the settings of your own sysmon service"; exit 1; }
+setting() { echo "$SET" | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1; }
+PORT=$(setting SYSMON_PORT)
+HOST=$(setting SYSMON_HOST)
+case $HOST in ""|0.0.0.0|::) HOST=127.0.0.1 ;; *:*) HOST="[$HOST]" ;; esac
 cat > /etc/systemd/system/sysmon.service <<EOF
 [Unit]
 Description=sysmon: CPU, RAM, temperatures and Docker on a web page
@@ -19,7 +27,7 @@ After=modprobe@ec_sys.service sys-kernel-debug.mount network-online.target
 [Service]
 User=$SUDO_USER
 ExecStart=$START
-Environment=SYSMON_PORT=$PORT
+Environment=$SET
 # systemd opens the fan chip, read-only, and hands it over: sysmon itself never has root. Without the chip it still starts.
 OpenFile=/sys/kernel/debug/ec/ec0/io:fans:read-only,graceful
 NoNewPrivileges=yes
@@ -37,4 +45,4 @@ systemctl --user -M "$SUDO_USER@" disable --now sysmon 2>/dev/null || true # the
 systemctl enable sysmon
 systemctl restart sysmon
 sleep 2
-echo "fans now, in RPM: $(curl -s "http://127.0.0.1:$PORT/api/stats" | grep -o '"rpm":[0-9]*' | cut -d: -f2 | tr '\n' ' ')"
+echo "fans now, in RPM: $(curl -s "http://$HOST:${PORT:-5199}/api/stats" | grep -o '"rpm":[0-9]*' | cut -d: -f2 | tr '\n' ' ')"

@@ -16,6 +16,7 @@ ExecStart=$NODE $HERE/server.js
 Environment=SYSMON_PORT=$PORT
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=yes
 # It needs very little: keep it that way.
 MemoryMax=96M
 Nice=10
@@ -23,7 +24,7 @@ Nice=10
 [Install]
 WantedBy=default.target
 EOF
-if [ -f /etc/systemd/system/sysmon.service ]; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
+if systemctl cat sysmon 2>/dev/null | grep -q '^Description=sysmon: CPU'; then # made by hp-fans.sh; it runs as you, so stopping it needs no sudo
   PID=$(systemctl show -p MainPID --value sysmon)
   [ "$PID" -gt 0 ] && kill "$PID"
   echo "the system service starts again in a few seconds"
