@@ -16,9 +16,9 @@ containers and the programs using the most RAM. Made to be opened on a phone.
 | RAM | used % and size; memory Linux can free on demand counts as free | 75% / 90% |
 | Swap | used % and size | 50% / 85% |
 | Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
-| Battery | charge, charging or not, watts; hidden if there is no battery | 30% / 15% left |
+| Battery | charge %, and whether it is charging, discharging or plugged in; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
-| Power | watts being used now, and a 2-minute graph; see [Watts](#watts) | - |
+| Power | watts being used now, a 2-minute graph, and the watts charging the battery; see [Watts](#watts) | - |
 | Docker | each running container's RAM, memory limit and CPU (100% = one full core); hidden if there is no Docker | 80% / 95% of its limit |
 | Using the most RAM | the top 8 processes over 50 MB, or over 1% of RAM on computers with less than 5 GB | 10% / 20% of all RAM |
 
@@ -88,7 +88,8 @@ The Power card says what it is measuring:
 
 - **On battery: the whole computer**, as reported by the battery.
 - **Plugged in: the processor only.** Laptops do not report what the charger supplies. The screen, disk, Wi-Fi and any
-  separate graphics card are not included, so the real figure is higher.
+  separate graphics card are not included, so the real figure is higher. While the battery charges, the watts going
+  into it are shown on their own line.
 
 The processor's meter (RAPL, on Intel and many AMD processors) can be read only by root. To let your own user read it,
 run this once:
