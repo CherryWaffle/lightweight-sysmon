@@ -78,7 +78,8 @@ function temperatures() {
 
 // Some batteries report wrong watts, so they are compared with how fast the charge really changes. When the two disagree,
 // the real change over the last 30-90 s is used. Returns null while that is still being measured.
-let fuelNow = null, fuelNewer, fuelOlder, fuelStatus, claimWrong = false;
+let fuelNow = null, fuelNewer, fuelOlder, fuelStatus;
+const claimWrong = {}; // by status: a battery can be right while charging and wrong while discharging
 function checkWatts(dir, status, claimed) {
   let fuel = num(`${dir}/energy_now`), volts = 1; // in uWh, or uAh with the volts
   if (fuel === null) {
@@ -93,11 +94,11 @@ function checkWatts(dir, status, claimed) {
   }
   fuelNow = { fuel, claimed: fuelNow.claimed + claimed * (at - fuelNow.at) / 3.6, steps: fuelNow.steps + (fuel !== fuelNow.fuel), at };
   const ms = at - fuelOlder.at;
-  let watts = claimWrong ? null : claimed;
+  let watts = claimWrong[status] ? null : claimed;
   if (ms >= 30_000 && fuelNow.steps - fuelOlder.steps >= 5) { // fewer steps: the charge is reported too coarsely to judge by
     const real = Math.abs(fuel - fuelOlder.fuel) * volts * 3.6 / ms, said = (fuelNow.claimed - fuelOlder.claimed) * 3.6 / ms;
-    claimWrong = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
-    watts = claimWrong ? real : claimed;
+    claimWrong[status] = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
+    watts = claimWrong[status] ? real : claimed;
   }
   if (at - fuelNewer.at >= 45_000) { fuelOlder = fuelNewer; fuelNewer = fuelNow; }
   return watts;
@@ -125,17 +126,26 @@ function battery() {
 // --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
 // energy counter, which only root can read unless you allow it: see the README). ---
 let lastEnergy = null; // { uj, at }
-function power(bat) {
-  if (bat && bat.status === 'Discharging' && !bat.plugged && bat.measurable) return { of: 'computer', watts: bat.watts };
+function processorEnergy() { // { uj, at }; null: may not be read; undefined: no meter
   const meters = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `/sys/class/powercap/intel-rapl:${i}`) // one per processor socket
     .filter((d) => (read(`${d}/name`) || '').startsWith('package-'));
   const values = meters.map((d) => num(`${d}/energy_uj`)).filter((v) => v !== null);
-  if (!values.length) return meters.length || bat ? null : undefined; // undefined: can never be measured, the page hides the card
-  const now = { uj: values.reduce((a, b) => a + b, 0), at: performance.now() };
-  const ms = lastEnergy ? now.at - lastEnergy.at : Infinity;
-  if (ms < 500) return { of: 'processor', watts: null }; // too short to measure
-  // No number when the last reading is old (nobody was looking) or the counter went back to 0.
-  const watts = ms < IDLE_MS && now.uj >= lastEnergy.uj ? Math.round((now.uj - lastEnergy.uj) / ms / 100) / 10 : null;
+  if (!values.length) return meters.length ? null : undefined;
+  return { uj: values.reduce((a, b) => a + b, 0), at: performance.now() };
+}
+function power(bat) {
+  const onBattery = bat && bat.status === 'Discharging' && !bat.plugged && bat.measurable;
+  if (onBattery && bat.watts !== null) return { of: 'computer', watts: bat.watts };
+  let now = processorEnergy();
+  if (!now) return onBattery ? { of: 'computer', watts: null } : bat ? null : now; // undefined: the page hides the card
+  // Also while the battery is being measured: better than nothing to show.
+  if (!lastEnergy || now.at - lastEnergy.at >= IDLE_MS || now.at - lastEnergy.at < 100 || now.uj < lastEnergy.uj) {
+    lastEnergy = now; // the page was just opened, or the counter went back to 0: measure for 0.1 s
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    now = processorEnergy() || now;
+  }
+  const ms = now.at - lastEnergy.at;
+  const watts = ms > 0 ? Math.round(Math.max(0, now.uj - lastEnergy.uj) / ms / 100) / 10 : 0;
   lastEnergy = now;
   return { of: 'processor', watts };
 }

@@ -211,7 +211,8 @@ function render(d) {
     : powerHistory.length ? `highest ${Math.max(...powerHistory).toFixed(1)} W in the last 2 minutes` : 'measuring…';
   // What goes into or out of the battery, unless the big number already is that.
   const flow = { Charging: 'Battery charging at', Discharging: 'Battery adding' }[d.battery?.status];
-  $('powerBat').textContent = flow && d.battery.watts && pw?.of !== 'computer' ? `${flow} ${d.battery.watts.toFixed(1)} W` : '';
+  $('powerBat').textContent = flow && d.battery.watts && pw?.of !== 'computer' ? `${flow} ${d.battery.watts.toFixed(1)} W`
+    : pw?.of === 'processor' && d.battery?.status === 'Discharging' && !d.battery.plugged ? 'Whole computer: not known yet' : '';
 
   $('dockerCard').hidden = !('docker' in d);
   if (!('docker' in d)) { /* no Docker here */ }
