@@ -4,7 +4,8 @@
 *.pem
 *.key
 
-# Node, logs, editors, OS
+# The built program, logs, editors, OS
+/sysmon
 node_modules/
 *.log
 .vscode/
