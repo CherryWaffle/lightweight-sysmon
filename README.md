@@ -108,7 +108,9 @@ Environment=SYSMON_HOST=127.0.0.1
 
 The Power card says what it is measuring:
 
-- **On battery: the whole computer**, as reported by the battery.
+- **On battery: the whole computer**, as reported by the battery. Some batteries report wrong watts, so sysmon compares
+  them with how fast the charge really drops. If they disagree, it shows the real drop instead, averaged over the last
+  30-90 seconds. That takes about 30 seconds to notice.
 - **Plugged in: the processor only.** Laptops do not report what the charger supplies. The screen, disk, Wi-Fi and any
   separate graphics card are not included, so the real figure is higher. While the battery charges, the watts going
   into it are shown on their own line.

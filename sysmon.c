@@ -167,10 +167,42 @@ static void temperatures(void) {
   out("]");
 }
 
+// Some batteries report wrong watts, so they are compared with how fast the charge really changes. When the two disagree,
+// the real change over the last 30-90 s is used. Returns -1 while that is still being measured.
+static double check_watts(const char *bat, int charging, double claimed) {
+  static struct { long long fuel; double claimed; int steps; u64 at; } now, newer, older; // fuel and claimed in uWh (or uAh)
+  static int was_charging, wrong;
+  long long fuel, uv;
+  double volts = 1;
+  u64 t = now_ms(CLOCK_MONOTONIC);
+  if (!number(bat, "energy_now", &fuel)) {
+    if (!number(bat, "charge_now", &fuel) || !number(bat, "voltage_now", &uv)) return claimed;
+    volts = uv / 1e6;
+  }
+  if (!now.at || t - now.at > 30000 || charging != was_charging) {
+    now.fuel = fuel; now.claimed = 0; now.steps = 0; now.at = t;
+    newer = older = now;
+    was_charging = charging;
+  }
+  now.claimed += claimed * (t - now.at) / 3.6; // W x ms to uWh
+  now.steps += fuel != now.fuel;
+  now.fuel = fuel;
+  now.at = t;
+  double ms = t - older.at, result = wrong ? -1 : claimed;
+  if (ms >= 30000 && now.steps - older.steps >= 5) { // fewer steps: the charge is reported too coarsely to judge by
+    double real = llabs(fuel - older.fuel) * volts * 3.6 / ms, said = (now.claimed - older.claimed) * 3.6 / ms;
+    wrong = (real > said + 2 && real > said * 1.5) || (said > real + 2 && said > real * 1.5);
+    result = wrong ? real : claimed;
+  }
+  if (t - newer.at >= 45000) { older = newer; newer = now; }
+  return result;
+}
+
 // --- Battery (the first BAT*): charge %, charging or not, power in watts; plugged in if any mains supply is on ---
-// Returns the watts being drawn when the computer runs on the battery alone, NOT_DRAWING, or NO_BATTERY.
+// Returns the watts being drawn when the computer runs on the battery alone, or one of these.
 #define NOT_DRAWING -1
 #define NO_BATTERY -2
+#define MEASURING -3
 static double battery(void) {
   char dir[288], bat[288] = "", type[16], status[32];
   long long v, ua, uv, plugged = -1;
@@ -195,9 +227,11 @@ static double battery(void) {
   else if (number(bat, "current_now", &ua) && number(bat, "voltage_now", &uv)) watts = ua / 1e6 * uv / 1e6;
   else known = 0;
   if (watts < 0) watts = -watts; // some batteries report drawing as a negative number
-  if (known) out(",\"watts\":%.1f", watts); else out(",\"watts\":null");
+  int charging = !strcmp(status, "Charging"), drawing = !strcmp(status, "Discharging");
+  if (known && (charging || drawing)) watts = check_watts(bat, charging, watts);
+  if (known && watts >= 0) out(",\"watts\":%.1f", watts); else out(",\"watts\":null");
   out(",\"plugged\":%s}", plugged < 0 ? "null" : plugged ? "true" : "false");
-  return known && plugged != 1 && !strcmp(status, "Discharging") ? watts : NOT_DRAWING;
+  return !known || plugged == 1 || !drawing ? NOT_DRAWING : watts < 0 ? MEASURING : watts;
 }
 
 // --- Power now, in watts: the whole computer while it runs on the battery, otherwise the processor alone (its RAPL
@@ -209,6 +243,7 @@ static void power(double drawn) {
   char dir[48], name[32];
   long long v;
   if (drawn >= 0) { out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", drawn); return; }
+  if (drawn == MEASURING) { out(",\"power\":{\"of\":\"computer\",\"watts\":null}"); return; }
   for (int i = 0; i < 8; i++) { // one per processor socket
     snprintf(dir, sizeof dir, "/sys/class/powercap/intel-rapl:%d", i);
     if (slurpf(name, sizeof name, "%s/name", dir) <= 0 || strncmp(name, "package-", 8)) continue;
