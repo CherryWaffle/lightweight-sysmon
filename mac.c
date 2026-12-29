@@ -81,14 +81,22 @@ static int smc_call(struct smc *in, struct smc *o) {
   return IOConnectCallStructMethod(smc_port, 2, in, sizeof *in, o, &n) || o->result;
 }
 static uint32_t smc_name(const char *s) { return (uint32_t)s[0] << 24 | s[1] << 16 | s[2] << 8 | s[3]; }
+// Reads `key` into o: its kind in o->info, its bytes in o->bytes. Returns 0 if it worked.
+static int smc_read(uint32_t key, struct smc *o) {
+  struct smc in = { .key = key, .cmd = 9 }; // 9: what kind of value, 5: the value
+  if (!smc_port || smc_call(&in, o)) return -1;
+  in.info = o->info;
+  in.cmd = 5;
+  uint32_t type = o->info.type;
+  if (smc_call(&in, o)) return -1;
+  o->info.type = type;
+  return 0;
+}
 // A number, if `key` holds a 32-bit float (as Apple Silicon's do); NAN otherwise.
 static float smc_float(uint32_t key) {
-  struct smc in = { .key = key, .cmd = 9 }, o; // 9: what kind of value, 5: the value
+  struct smc o;
   float f;
-  if (!smc_port || smc_call(&in, &o) || o.info.type != smc_name("flt ") || o.info.size != 4) return NAN;
-  in.info = o.info;
-  in.cmd = 5;
-  if (smc_call(&in, &o)) return NAN;
+  if (smc_read(key, &o) || o.info.type != smc_name("flt ")) return NAN;
   memcpy(&f, o.bytes, 4);
   return f;
 }
@@ -103,9 +111,7 @@ static void smc_open(void) {
   io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
   if (!s || IOServiceOpen(s, mach_task_self(), 0, &smc_port)) smc_port = 0;
   if (s) IOObjectRelease(s);
-  float keys = 0;
-  struct smc ask = { .key = smc_name("#KEY"), .cmd = 9 };
-  if (smc_port && !smc_call(&ask, &o)) { ask.info = o.info; ask.cmd = 5; if (!smc_call(&ask, &o)) keys = o.bytes[0] << 24 | o.bytes[1] << 16 | o.bytes[2] << 8 | o.bytes[3]; }
+  uint32_t keys = smc_read(smc_name("#KEY"), &o) ? 0 : (uint32_t)o.bytes[0] << 24 | o.bytes[1] << 16 | o.bytes[2] << 8 | o.bytes[3];
   for (uint32_t i = 0; i < keys; i++) {
     in.data = i;
     if (smc_call(&in, &o)) continue;
@@ -139,12 +145,23 @@ static void temps(void) {
   }
   out("]");
 }
-// shortcut: fans are not read on macOS yet, so their card stays hidden; they come in their own change.
+// --- Fans: how many (FNum), and each one's speed now (F0Ac, F1Ac...) in RPM. A MacBook Air has none. ---
+static void fans(void) {
+  struct smc o;
+  int n = smc_read(smc_name("FNum"), &o) ? 0 : o.bytes[0];
+  out(",\"fans\":[");
+  for (int i = 0; i < n && i < 10; i++) {
+    char key[5];
+    snprintf(key, sizeof key, "F%dAc", i);
+    float rpm = smc_float(smc_name(key));
+    out("%s{\"chip\":\"smc\",\"label\":\"Fan %d\",\"rpm\":%.1f}", i ? "," : "", i + 1, rpm > 0 ? rpm : 0);
+  }
+  out("]");
+}
 static void sensors(const char *list, const char *kind, const char *unit, double per_unit) {
-  (void)unit, (void)per_unit;
+  (void)list, (void)unit, (void)per_unit;
   smc_open();
-  if (!strcmp(kind, "temp")) temps();
-  else out(",\"%s\":[]", list);
+  if (!strcmp(kind, "temp")) temps(); else fans();
 }
 static double battery(void) {
   out(",\"battery\":null");
