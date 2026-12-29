@@ -189,6 +189,31 @@ static double battery(void) {
   return plugged ? NOT_DRAWING : watts;
 }
 
+// --- GPU: how busy it is (% of the time it was working) and the memory it uses, from its driver's own statistics ---
+static long long stat_number(CFDictionaryRef d, const char *name) {
+  long long v = -1;
+  CFStringRef key = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+  CFTypeRef x = CFDictionaryGetValue(d, key);
+  if (x && CFGetTypeID(x) == CFNumberGetTypeID()) CFNumberGetValue(x, kCFNumberLongLongType, &v);
+  CFRelease(key);
+  return v;
+}
+static void gpu(void) {
+  io_service_t g = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"));
+  if (!g) return; // the page hides the card
+  CFTypeRef stats = IORegistryEntryCreateCFProperty(g, CFSTR("PerformanceStatistics"), NULL, 0);
+  long long cores = registry_number(g, "gpu-core-count", -1);
+  IOObjectRelease(g);
+  if (!stats || CFGetTypeID(stats) != CFDictionaryGetTypeID()) { if (stats) CFRelease(stats); return; }
+  long long busy = stat_number(stats, "Device Utilization %"), mem = stat_number(stats, "In use system memory");
+  CFRelease(stats);
+  if (busy < 0) return;
+  out(",\"gpu\":{\"busy\":%lld", busy);
+  if (mem >= 0) out(",\"memory\":%lld", mem);
+  if (cores > 0) out(",\"cores\":%lld", cores);
+  out("}");
+}
+
 // --- Power: the whole Mac, plugged in or not, as the SMC measures it (PSTR); without it, what the battery gives ---
 static void power(double drawn) {
   float w = smc_float(smc_name("PSTR"));

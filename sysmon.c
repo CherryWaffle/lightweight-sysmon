@@ -134,6 +134,8 @@ static void program_name(int pid, char *comm, size_t size) {
   if (slurpf(comm, size, "/proc/%d/comm", pid) <= 0) snprintf(comm, size, "%d", pid);
 }
 static int command_line(int pid, char *args, size_t size) { return slurpf(args, size, "/proc/%d/cmdline", pid); }
+// shortcut: the GPU card is filled on macOS only; a Linux GPU (amdgpu's gpu_busy_percent, say) would go here.
+static void gpu(void) {}
 
 // --- CPU (from /proc/stat, as the change between two samples) ---
 static void cpu(void) {
@@ -552,6 +554,7 @@ static void sample(void) {
   out_str(host);
   out(",\"uptime\":%.2f,\"load\":[%.2f,%.2f,%.2f],", up, load[0], load[1], load[2]);
   cpu();
+  gpu();
   u64 ram = memory();
   sensors("temps", "temp", "c", 1000);
   sensors("fans", "fan", "rpm", 1);

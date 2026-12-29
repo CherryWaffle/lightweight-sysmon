@@ -64,6 +64,13 @@
     <div class="cores" id="cores"></div>
   </section>
 
+  <section class="card" id="gpuCard" hidden>
+    <h2>GPU <span id="gpuCores"></span></h2>
+    <div class="big" id="gpu">–<small>%</small></div>
+    <div class="sub" id="gpuSub"></div>
+    <div class="bar"><i id="gpuBar"></i></div>
+  </section>
+
   <div class="tiles">
     <section class="card">
       <h2>RAM</h2>
@@ -201,6 +208,13 @@ function render(d) {
   setBig($('ram'), rp, '%', rl); setBar($('ramBar'), rp, rl);
   $('ramSub').textContent = `${size(d.ram.used)} of ${size(d.ram.total)}`;
   const sp = pct(d.swap.used, d.swap.total), sl = level(sp, 50, 85);
+  $('gpuCard').hidden = !d.gpu;
+  if (d.gpu) {
+    const g = d.gpu, gl = level(g.busy, 70, 90);
+    setBig($('gpu'), Math.round(g.busy), '%', gl); setBar($('gpuBar'), g.busy, gl);
+    $('gpuCores').textContent = g.cores ? g.cores + ' cores' : '';
+    $('gpuSub').textContent = g.memory != null ? `${size(g.memory)} of memory in use` : '';
+  }
   setBig($('swap'), d.swap.total ? sp : '–', d.swap.total ? '%' : '', sl); setBar($('swapBar'), sp, sl);
   $('swapSub').textContent = d.swap.total ? `${size(d.swap.used)} of ${size(d.swap.total)}` : 'none';
 
