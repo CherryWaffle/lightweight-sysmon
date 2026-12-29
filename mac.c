@@ -1,6 +1,9 @@
 // sysmon on macOS: the same readings as on Linux, from macOS's own counters (sysctl and Mach) instead of /proc and /sys.
 // Not built on its own: sysmon.c includes it on macOS.
+#include <libproc.h>
 #include <mach/mach.h>
+#include <net/if.h>
+#include <net/if_mib.h>
 #include <sys/sysctl.h>
 
 static void uptime_load(double *up, double load[3]) {
@@ -75,5 +78,77 @@ static double battery(void) {
   return NO_BATTERY;
 }
 static void power(double drawn) { (void)drawn; }
-static void network(void) {}
-static void top_processes(u64 ram) { (void)ram; out(",\"top\":[]"); }
+
+// --- Network: bytes received and sent since startup by the real network cards (Wi-Fi and Ethernet are all en*; the
+// rest are virtual: VPNs, AirDrop, bridges). Read per card: the routing table's list has only 32-bit totals. ---
+static void network(void) {
+  int count = 0, cards = 0;
+  size_t len = sizeof count;
+  u64 down = 0, up = 0;
+  if (sysctlbyname("net.link.generic.system.ifcount", &count, &len, NULL, 0)) return;
+  for (int i = 1; i <= count; i++) {
+    int mib[] = { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, i, IFDATA_GENERAL };
+    struct ifmibdata d;
+    len = sizeof d;
+    if (sysctl(mib, 6, &d, &len, NULL, 0) || strncmp(d.ifmd_name, "en", 2)) continue;
+    down += d.ifmd_data.ifi_ibytes;
+    up += d.ifmd_data.ifi_obytes;
+    cards++;
+  }
+  if (cards) out(",\"net\":{\"down\":%llu,\"up\":%llu}", down, up);
+}
+
+// --- Processes: name and command line for process_name() in sysmon.c, which decides what of it may be shown ---
+static void process_name(int pid, char *name, size_t size);
+static void program_name(int pid, char *comm, size_t size) {
+  if (proc_name(pid, comm, size) <= 0) snprintf(comm, size, "%d", pid);
+}
+// macOS gives: the number of words, the program's path, padding, then the words.
+static int command_line(int pid, char *args, size_t size) {
+  int mib[] = { CTL_KERN, KERN_PROCARGS2, pid }, argc, n = 0;
+  size_t len = 0;
+  char *buf;
+  args[0] = 0;
+  if (sysctl(mib, 3, NULL, &len, NULL, 0) || len <= sizeof argc || !(buf = malloc(len))) return -1;
+  if (!sysctl(mib, 3, buf, &len, NULL, 0) && len > sizeof argc) {
+    char *p = buf + sizeof argc, *end = buf + len;
+    memcpy(&argc, buf, sizeof argc);
+    p += strnlen(p, end - p);
+    while (p < end && !*p) p++;
+    char *start = p;
+    for (; argc > 0 && p < end; argc--) p += strnlen(p, end - p) + 1;
+    n = (int)((p > end ? end : p) - start);
+    if (n > (int)size - 1) n = (int)size - 1;
+    memcpy(args, start, n);
+    args[n] = 0;
+  }
+  free(buf);
+  return n;
+}
+// The processes using the most RAM, as Activity Monitor counts it (physical footprint). macOS lets an ordinary user see
+// their own processes and few others; run as root to see all.
+static void top_processes(u64 ram) {
+  struct { int pid; u64 rss; } top[TOP + 1];
+  int n = 0, count = proc_listallpids(NULL, 0);
+  u64 least = ram / 100 < 50 * MB ? ram / 100 : 50 * MB;
+  int *pids = count > 0 ? malloc((count + 64) * sizeof *pids) : NULL;
+  char name[80];
+  count = pids ? proc_listallpids(pids, (count + 64) * sizeof *pids) : 0;
+  for (int k = 0; k < count; k++) {
+    struct rusage_info_v2 r;
+    if (proc_pid_rusage(pids[k], RUSAGE_INFO_V2, (rusage_info_t *)&r) || r.ri_phys_footprint < least) continue;
+    int i = n < TOP ? n++ : TOP;
+    for (; i > 0 && top[i - 1].rss < r.ri_phys_footprint; i--) top[i] = top[i - 1];
+    top[i].pid = pids[k];
+    top[i].rss = r.ri_phys_footprint;
+  }
+  free(pids);
+  out(",\"top\":[");
+  for (int i = 0; i < n; i++) {
+    process_name(top[i].pid, name, sizeof name);
+    out("%s{\"pid\":%d,\"name\":", i ? "," : "", top[i].pid);
+    out_str(name);
+    out(",\"rss\":%llu}", top[i].rss);
+  }
+  out("]");
+}

@@ -129,6 +129,12 @@ static void uptime_load(double *up, double load[3]) {
   if (slurp("/proc/loadavg", buf, sizeof buf) > 0) sscanf(buf, "%lf %lf %lf", load, load + 1, load + 2);
 }
 
+// A program's short name, and its command line as \0-separated words (the program first); returns its length.
+static void program_name(int pid, char *comm, size_t size) {
+  if (slurpf(comm, size, "/proc/%d/comm", pid) <= 0) snprintf(comm, size, "%d", pid);
+}
+static int command_line(int pid, char *args, size_t size) { return slurpf(args, size, "/proc/%d/cmdline", pid); }
+
 // --- CPU (from /proc/stat, as the change between two samples) ---
 static void cpu(void) {
   static struct { u64 idle, total; } last[MAX_CPU + 1];
@@ -489,15 +495,14 @@ static void docker(void) {
 
 // --- The processes using the most RAM: the program's name only (never its command line, which can hold passwords);
 // for node/python, the script it runs (tsc, vitest, server.js…), so a heavy check stands out. ---
-#ifndef __APPLE__
 static void process_name(int pid, char *name, size_t size) {
   static const char *const runners[] = { "node", "python3", "python", "npm", "npx", "pnpm", "MainThread" };
   char comm[32], args[1024];
-  if (slurpf(comm, sizeof comm, "/proc/%d/comm", pid) <= 0) snprintf(comm, sizeof comm, "%d", pid);
+  program_name(pid, comm, sizeof comm);
   snprintf(name, size, "%s", comm);
   for (size_t i = 0; i < sizeof runners / sizeof *runners; i++) {
     if (strcmp(comm, runners[i])) continue;
-    int n = slurpf(args, sizeof args, "/proc/%d/cmdline", pid);
+    int n = command_line(pid, args, sizeof args);
     for (char *a = args + strlen(args) + 1; a < args + n; a += strlen(a) + 1) {
       if (!*a || !strcmp(a, "-u") || !strcmp(a, "-m") || (!strncmp(a, "--", 2) && strchr(a, '='))) continue;
       if (*a == '-') return; // what follows can be code (-c, -e) or an option's value: either can hold a password
@@ -507,6 +512,7 @@ static void process_name(int pid, char *name, size_t size) {
     }
   }
 }
+#ifndef __APPLE__
 static void top_processes(u64 ram) {
   struct { int pid; u64 rss; } top[TOP + 1];
   int n = 0;
