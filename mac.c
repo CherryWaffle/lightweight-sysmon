@@ -1,7 +1,9 @@
-// sysmon on macOS: the same readings as on Linux, from macOS's own counters (sysctl and Mach) instead of /proc and /sys.
-// Not built on its own: sysmon.c includes it on macOS.
+// sysmon on macOS: the same readings as on Linux, from macOS's own counters (sysctl, Mach and the SMC, the chip that
+// watches temperatures, fans and power) instead of /proc and /sys. Not built on its own: sysmon.c includes it on macOS.
+#include <IOKit/IOKitLib.h>
 #include <libproc.h>
 #include <mach/mach.h>
+#include <math.h>
 #include <net/if.h>
 #include <net/if_mib.h>
 #include <sys/sysctl.h>
@@ -68,10 +70,81 @@ static u64 memory(void) {
   return total;
 }
 
-// shortcut: not read on macOS yet, so their cards stay hidden; each comes in its own change.
+// --- The SMC: values by four-letter name. Reading needs no root. The names differ between Macs, so they are looked up
+// by their start: Tp/Te are CPU sensors on every Apple Silicon Mac so far, Tg the GPU. ---
+struct smc { uint32_t key; uint8_t vers[6], limits[16]; struct { uint32_t size, type; uint8_t attr; } info;
+             uint8_t result, status, cmd; uint32_t data; uint8_t bytes[32]; };
+static io_connect_t smc_port;
+static int smc_call(struct smc *in, struct smc *o) {
+  size_t n = sizeof *o;
+  memset(o, 0, sizeof *o);
+  return IOConnectCallStructMethod(smc_port, 2, in, sizeof *in, o, &n) || o->result;
+}
+static uint32_t smc_name(const char *s) { return (uint32_t)s[0] << 24 | s[1] << 16 | s[2] << 8 | s[3]; }
+// A number, if `key` holds a 32-bit float (as Apple Silicon's do); NAN otherwise.
+static float smc_float(uint32_t key) {
+  struct smc in = { .key = key, .cmd = 9 }, o; // 9: what kind of value, 5: the value
+  float f;
+  if (!smc_port || smc_call(&in, &o) || o.info.type != smc_name("flt ") || o.info.size != 4) return NAN;
+  in.info = o.info;
+  in.cmd = 5;
+  if (smc_call(&in, &o)) return NAN;
+  memcpy(&f, o.bytes, 4);
+  return f;
+}
+// The temperature keys of each kind, found once: a Mac has thousands of keys, so they are not searched every time.
+#define SMC_TEMPS 64
+static uint32_t cpu_keys[SMC_TEMPS], gpu_keys[SMC_TEMPS];
+static int cpu_count, gpu_count;
+static void smc_open(void) {
+  static int tried;
+  struct smc in = { .cmd = 8 }, o;
+  if (tried++) return;
+  io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
+  if (!s || IOServiceOpen(s, mach_task_self(), 0, &smc_port)) smc_port = 0;
+  if (s) IOObjectRelease(s);
+  float keys = 0;
+  struct smc ask = { .key = smc_name("#KEY"), .cmd = 9 };
+  if (smc_port && !smc_call(&ask, &o)) { ask.info = o.info; ask.cmd = 5; if (!smc_call(&ask, &o)) keys = o.bytes[0] << 24 | o.bytes[1] << 16 | o.bytes[2] << 8 | o.bytes[3]; }
+  for (uint32_t i = 0; i < keys; i++) {
+    in.data = i;
+    if (smc_call(&in, &o)) continue;
+    char a = o.key >> 24, b = o.key >> 16;
+    if (a == 'T' && (b == 'p' || b == 'e') && cpu_count < SMC_TEMPS) cpu_keys[cpu_count++] = o.key;
+    if (a == 'T' && b == 'g' && gpu_count < SMC_TEMPS) gpu_keys[gpu_count++] = o.key;
+  }
+}
+static float hottest(const uint32_t *keys, int n) {
+  float most = NAN;
+  for (int i = 0; i < n; i++) {
+    float c = smc_float(keys[i]);
+    if (c > 0 && c < 150 && !(c <= most)) most = c; // 0 or less: a sensor that is off
+  }
+  return most;
+}
+
+// --- Temperatures: one per part, already named as the page shows them ---
+static void temps(void) {
+  const char *sep = "";
+  struct { const char *label; float c; } t[] = {
+    { "CPU", hottest(cpu_keys, cpu_count) }, { "GPU", hottest(gpu_keys, gpu_count) }, { "SSD", smc_float(smc_name("TH0x")) },
+    { "Wi-Fi", smc_float(smc_name("TW0P")) },
+    { "Battery", hottest((uint32_t[]){ smc_name("TB0T"), smc_name("TB1T"), smc_name("TB2T") }, 3) },
+  };
+  out(",\"temps\":[");
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    if (!(t[i].c > 0 && t[i].c < 150)) continue;
+    out("%s{\"chip\":\"smc\",\"label\":\"%s\",\"c\":%.1f}", sep, t[i].label, t[i].c);
+    sep = ",";
+  }
+  out("]");
+}
+// shortcut: fans are not read on macOS yet, so their card stays hidden; they come in their own change.
 static void sensors(const char *list, const char *kind, const char *unit, double per_unit) {
-  (void)kind, (void)unit, (void)per_unit;
-  out(",\"%s\":[]", list);
+  (void)unit, (void)per_unit;
+  smc_open();
+  if (!strcmp(kind, "temp")) temps();
+  else out(",\"%s\":[]", list);
 }
 static double battery(void) {
   out(",\"battery\":null");
