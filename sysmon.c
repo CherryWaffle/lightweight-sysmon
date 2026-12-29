@@ -1,6 +1,7 @@
 // sysmon: a tiny web page showing this computer's CPU, RAM, temperatures, fans, battery, disk, network and Docker containers.
 // Plain C, no libraries, no threads, no fork (so it also suits Linux without an MMU). Reads Linux's own files under
 // /proc and /sys, and only when the page asks: otherwise it sleeps in poll(). Build: cc -Os -s -o sysmon sysmon.c
+// On macOS it reads macOS's own counters instead (mac.c). Build: cc -Os -o sysmon sysmon.c -framework IOKit -framework CoreFoundation
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <arpa/inet.h>
@@ -9,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,10 +24,23 @@
 
 typedef unsigned long long u64;
 #define MB (1024ULL * 1024)
+#ifdef __APPLE__ // flags macOS lacks: SIGPIPE is ignored in main() anyway, and nothing here starts other programs
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#define MSG_MORE 0
+#define SOCK_CLOEXEC 0
+#define accept4(fd, from, len, flags) accept(fd, from, len)
+#endif
 
 // page.html, put inside the program when it is built.
+#ifdef __APPLE__ // Mach-O: other section names, and C names start with _
+__asm__(".section __TEXT,__const\n.globl _page_html\n_page_html:\n.incbin \"page.html\"\n"
+        ".globl _page_html_end\n_page_html_end:\n.byte 0\n.text\n");
+#else
 __asm__(".pushsection .rodata\n.global page_html\npage_html:\n.incbin \"page.html\"\n"
         ".global page_html_end\npage_html_end:\n.byte 0\n.popsection\n");
+#endif
 extern const char page_html[], page_html_end[];
 
 static u64 now_ms(clockid_t clock) {
@@ -97,9 +112,24 @@ static void out_str(const char *s) {
   out("\"");
 }
 
-// --- CPU (from /proc/stat, as the change between two samples) ---
 // shortcut: the first 256 threads get a bar, raise MAX_CPU for bigger machines (the total is always right).
 #define MAX_CPU 256
+// What battery() returns when the computer is not running on the battery alone.
+#define NOT_DRAWING -1
+#define NO_BATTERY -2
+#define MEASURING -3
+#define TOP 8 // processes listed
+
+#ifdef __APPLE__
+#include "mac.c"
+#else
+static void uptime_load(double *up, double load[3]) {
+  char buf[64];
+  if (slurp("/proc/uptime", buf, sizeof buf) > 0) sscanf(buf, "%lf", up);
+  if (slurp("/proc/loadavg", buf, sizeof buf) > 0) sscanf(buf, "%lf %lf %lf", load, load + 1, load + 2);
+}
+
+// --- CPU (from /proc/stat, as the change between two samples) ---
 static void cpu(void) {
   static struct { u64 idle, total; } last[MAX_CPU + 1];
   char line[256];
@@ -209,10 +239,7 @@ static double check_watts(const char *bat, int charging, double claimed) {
 }
 
 // --- Battery (the first BAT*): charge %, charging or not, power in watts; plugged in if any mains supply is on ---
-// Returns the watts being drawn when the computer runs on the battery alone, or one of these.
-#define NOT_DRAWING -1
-#define NO_BATTERY -2
-#define MEASURING -3
+// Returns the watts being drawn when the computer runs on the battery alone, or NOT_DRAWING, NO_BATTERY or MEASURING.
 static double battery(void) {
   char dir[288], bat[288] = "", type[16], status[32];
   long long v, ua, uv, plugged = -1;
@@ -280,14 +307,17 @@ static void power(double drawn) {
   else if (meter == 0 || drawn == NOT_DRAWING) out(",\"power\":null"); // left out if it can never be measured
 }
 
-// --- Disk (the root file system) ---
+#endif
+
+// --- Disk (the root file system; on macOS its data volume, as "/" there is only the read-only system) ---
 static void disk(void) {
   struct statvfs s;
-  if (statvfs("/", &s)) { out(",\"disk\":null"); return; }
+  if (statvfs(access("/System/Volumes/Data", F_OK) ? "/" : "/System/Volumes/Data", &s)) { out(",\"disk\":null"); return; }
   u64 total = (u64)s.f_blocks * s.f_frsize;
   out(",\"disk\":{\"total\":%llu,\"used\":%llu}", total, total - (u64)s.f_bavail * s.f_frsize);
 }
 
+#ifndef __APPLE__
 // --- Network: bytes received and sent since startup; the page turns them into a speed ---
 // Only real network cards: what Docker's and Tailscale's virtual ones send leaves through a real one, and would count twice.
 // shortcut: a router passes the same bytes through several real cards, pick one by name if that ever matters.
@@ -308,6 +338,7 @@ static void network(void) {
   if (f) fclose(f);
   if (cards) out(",\"net\":{\"down\":%llu,\"up\":%llu}", down, up);
 }
+#endif
 
 // --- Docker containers: names from Docker's socket (every 10 s), RAM and CPU from each one's cgroup (cheap) ---
 // shortcut: the first 64 containers, raise MAX_CTR if you run more.
@@ -458,7 +489,7 @@ static void docker(void) {
 
 // --- The processes using the most RAM: the program's name only (never its command line, which can hold passwords);
 // for node/python, the script it runs (tsc, vitest, server.js…), so a heavy check stands out. ---
-#define TOP 8
+#ifndef __APPLE__
 static void process_name(int pid, char *name, size_t size) {
   static const char *const runners[] = { "node", "python3", "python", "npm", "npx", "pnpm", "MainThread" };
   char comm[32], args[1024];
@@ -503,13 +534,13 @@ static void top_processes(u64 ram) {
   }
   out("]");
 }
+#endif
 
 static void sample(void) {
-  char host[65] = "", buf[64];
+  char host[65] = "";
   double up = 0, load[3] = {0};
   gethostname(host, sizeof host - 1);
-  if (slurp("/proc/uptime", buf, sizeof buf) > 0) sscanf(buf, "%lf", &up);
-  if (slurp("/proc/loadavg", buf, sizeof buf) > 0) sscanf(buf, "%lf %lf %lf", load, load + 1, load + 2);
+  uptime_load(&up, load);
   json_len = 0;
   out("{\"at\":%llu,\"host\":", now_ms(CLOCK_REALTIME));
   out_str(host);
@@ -591,8 +622,8 @@ static int listen_on(const char *host, int port) {
     fprintf(stderr, "sysmon: SYSMON_HOST must be an IP address, not \"%s\"\n", host);
     exit(1);
   }
-  int fd = socket(v4 ? AF_INET : AF_INET6, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-  if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  int fd = socket(v4 ? AF_INET : AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd >= 0) { setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes); fcntl(fd, F_SETFL, O_NONBLOCK); }
   if (fd < 0 || bind(fd, v4 ? (struct sockaddr *)&a4 : (struct sockaddr *)&a6, v4 ? sizeof a4 : sizeof a6) || listen(fd, 16)) {
     perror("sysmon: cannot listen");
     exit(1);
@@ -611,6 +642,7 @@ int main(void) {
   // browsers send first; end: how much of \r\n\r\n was seen
   if (!host || !*host) host = "0.0.0.0";
   if (port < 1 || port > 65535) { fprintf(stderr, "sysmon: SYSMON_PORT must be 1-65535\n"); return 1; }
+  signal(SIGPIPE, SIG_IGN); // a phone that leaves mid-answer must not stop sysmon
   p[0].fd = listen_on(host, port);
   p[0].events = POLLIN;
   fprintf(stderr, "sysmon on http://%s:%d\n", host, port);
