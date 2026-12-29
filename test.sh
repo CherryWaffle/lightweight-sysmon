@@ -4,7 +4,8 @@ set -e
 cd "$(dirname "$0")"
 TMP=$(mktemp -d)
 trap 'kill $PID 2>/dev/null; rm -rf "$TMP"' EXIT
-${CC:-cc} -Wall -Wextra -Os -o "$TMP/sysmon" sysmon.c
+MAC=; [ "$(uname)" = Darwin ] && MAC="-framework IOKit -framework CoreFoundation"
+${CC:-cc} -Wall -Wextra -Os -o "$TMP/sysmon" sysmon.c $MAC
 cat > "$TMP/allowed.c" <<'EOF2'
 #define main sysmon_main
 #include "sysmon.c"
@@ -23,6 +24,7 @@ int main(int argc, char **argv) {
                        "100.128.0.1", "0.0.0.0", "::", "2001:db8::1", "fec0::1", "::ffff:8.8.8.8" };
   for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) if (!ok(yes[i])) { printf("refused %s\n", yes[i]); return 1; }
   for (size_t i = 0; i < sizeof no / sizeof *no; i++) if (ok(no[i])) { printf("allowed %s\n", no[i]); return 1; }
+#ifndef __APPLE__
   unsigned char chip[256] = {0}; // a made-up HP fan chip
   chip[0x95] = 102;
   FILE *f = tmpfile();
@@ -33,6 +35,7 @@ int main(int argc, char **argv) {
   if (hp_fan(1)) { puts("read the fan chip without being given it"); return 1; }
   setenv("LISTEN_FDS", "1", 1);
   if (hp_fan(1) != 2409 || hp_fan(2)) { puts("wrong fan speed"); return 1; }
+#endif
   const char *local[] = { "127.0.0.1", "192.168.1.2:5199", "[::1]:5199", "localhost:5199", "my-pc", "my-pc.LOCAL", "my-pc.tail1.ts.net:5199" };
   const char *website[] = { "example.com", "example.com:5199", "my-pc.example.com", "127.0.0.1.example.com", "ts.net", "xts.net", "a.local.", "" };
   char request[128];
@@ -52,8 +55,18 @@ int main(int argc, char **argv) {
   }
 }
 EOF2
-${CC:-cc} -I. -o "$TMP/allowed" "$TMP/allowed.c"
-# Code given on the command line must not show; a script's name must.
+${CC:-cc} -I. -o "$TMP/allowed" "$TMP/allowed.c" $MAC
+# A stand-in node: code and option values on its command line must not show; a script's name must.
+mkdir "$TMP/bin"
+echo 'int main(void) { return sleep(9); }' | ${CC:-cc} -include unistd.h -x c -o "$TMP/bin/node" -
+"$TMP/bin/node" -e secret & A=$!
+"$TMP/bin/node" --token=secret /srv/server.js & B=$!
+"$TMP/bin/node" -u --max-old-space-size=99 dist/cli.js & C=$!
+sleep 1
+"$TMP/allowed" $A node $B "node · server.js" $C "node · cli.js"
+kill $A $B $C
+# The same with python3 (macOS names it Python, and never shows its command line).
+if [ -z "$MAC" ]; then
 WAIT='import time; time.sleep(9)'
 echo "$WAIT" > "$TMP/wait.py"
 python3 -Bc "$WAIT" secret & A=$!
@@ -63,6 +76,7 @@ python3 -u "$TMP/wait.py" secret & D=$!
 sleep 1
 "$TMP/allowed" $A python3 $B python3 $C python3 $D "python3 · wait.py"
 kill $A $B $C $D
+fi
 DOCKER_SOCK=/nonexistent SYSMON_HOST=127.0.0.1 SYSMON_PORT=5198 "$TMP/sysmon" & PID=$!
 sleep 1
 curl -sf http://127.0.0.1:5198/ | cmp - page.html
@@ -74,10 +88,13 @@ assert len(d["cpu"]["cores"]) == d["cpu"]["count"] and all(0 <= c <= 100 for c i
 assert "docker" not in d
 assert all(f["rpm"] >= 0 and f["label"] for f in d["fans"]), d["fans"]
 assert (d.get("power") or {}).get("of") in (None, "computer", "processor"), d["power"]
-cards = [l.split(":") for l in open("/proc/net/dev") if os.path.exists("/sys/class/net/" + l.split(":")[0].strip() + "/device")]
-assert ("net" in d) == bool(cards)
-for way, column in ("down", 0), ("up", 8):
-    if cards: assert 0 <= sum(int(v.split()[column]) for _, v in cards) - d["net"][way] < 1e8, d["net"]
+if os.path.exists("/proc/net/dev"):
+    cards = [l.split(":") for l in open("/proc/net/dev") if os.path.exists("/sys/class/net/" + l.split(":")[0].strip() + "/device")]
+    assert ("net" in d) == bool(cards)
+    for way, column in ("down", 0), ("up", 8):
+        if cards: assert 0 <= sum(int(v.split()[column]) for _, v in cards) - d["net"][way] < 1e8, d["net"]
+else: # macOS
+    assert d["net"]["down"] > 0 and all(0 < t["c"] < 150 for t in d["temps"]), d
 assert d["uptime"] > 0 and d["disk"]["used"] <= d["disk"]["total"]'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5198/nope)" = 404 ]
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: example.com' http://127.0.0.1:5198/api/stats)" = 403 ]
