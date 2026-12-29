@@ -165,6 +165,7 @@ function spark(el, history, v, top) {
 
 function tempLevel(c) { return c >= 90 ? 'bad' : c >= 75 ? 'warn' : 'ok'; }
 function pickTemps(list) {
+  if (list.some((t) => t.chip === 'smc')) return list.map((t) => ({ ...t, short: t.label })); // a Mac: already one per part
   const find = (re) => list.find((t) => re.test(t.label));
   const chips = [];
   const cpu = find(/^Package id/i) || list.filter((t) => /^(coretemp|k10temp|cpu_thermal)$/.test(t.chip)).sort((a, b) => b.c - a.c)[0];
