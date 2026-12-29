@@ -1,5 +1,6 @@
 // sysmon on macOS: the same readings as on Linux, from macOS's own counters (sysctl, Mach and the SMC, the chip that
 // watches temperatures, fans and power) instead of /proc and /sys. Not built on its own: sysmon.c includes it on macOS.
+#include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <libproc.h>
 #include <mach/mach.h>
@@ -163,11 +164,37 @@ static void sensors(const char *list, const char *kind, const char *unit, double
   smc_open();
   if (!strcmp(kind, "temp")) temps(); else fans();
 }
-static double battery(void) {
-  out(",\"battery\":null");
-  return NO_BATTERY;
+// --- Battery: from the battery's own entry in the I/O registry. Returns the watts it gives while the Mac runs on it. ---
+static long long registry_number(io_registry_entry_t e, const char *name, long long fallback) {
+  long long v = fallback;
+  CFStringRef key = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+  CFTypeRef x = IORegistryEntryCreateCFProperty(e, key, NULL, 0);
+  if (x && CFGetTypeID(x) == CFNumberGetTypeID()) CFNumberGetValue(x, kCFNumberLongLongType, &v);
+  else if (x && CFGetTypeID(x) == CFBooleanGetTypeID()) v = CFBooleanGetValue(x);
+  if (x) CFRelease(x);
+  CFRelease(key);
+  return v;
 }
-static void power(double drawn) { (void)drawn; }
+static double battery(void) {
+  io_service_t b = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
+  if (!b) { out(",\"battery\":null"); return NO_BATTERY; }
+  long long now = registry_number(b, "CurrentCapacity", -1), full = registry_number(b, "MaxCapacity", 0); // % on Apple Silicon, mAh before
+  int charging = registry_number(b, "IsCharging", 0), plugged = registry_number(b, "ExternalConnected", 0);
+  double watts = fabs(registry_number(b, "Voltage", 0) / 1e3 * registry_number(b, "InstantAmperage", 0) / 1e3);
+  const char *status = charging ? "Charging" : !plugged ? "Discharging" : registry_number(b, "FullyCharged", 0) ? "Full" : "Not charging";
+  IOObjectRelease(b);
+  if (now >= 0 && full > 0) out(",\"battery\":{\"percent\":%lld", now * 100 / full);
+  else out(",\"battery\":{\"percent\":null");
+  out(",\"status\":\"%s\",\"watts\":%.1f,\"plugged\":%s}", status, watts, plugged ? "true" : "false");
+  return plugged ? NOT_DRAWING : watts;
+}
+
+// --- Power: the whole Mac, plugged in or not, as the SMC measures it (PSTR); without it, what the battery gives ---
+static void power(double drawn) {
+  float w = smc_float(smc_name("PSTR"));
+  if (w > 0) out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", w);
+  else if (drawn >= 0) out(",\"power\":{\"of\":\"computer\",\"watts\":%.1f}", drawn);
+}
 
 // --- Network: bytes received and sent since startup by the real network cards (Wi-Fi and Ethernet are all en*; the
 // rest are virtual: VPNs, AirDrop, bridges). Read per card: the routing table's list has only 32-bit totals. ---
