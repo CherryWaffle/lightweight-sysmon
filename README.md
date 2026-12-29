@@ -1,7 +1,7 @@
 # sysmon
 
-A tiny web page showing how a Linux computer is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
-Docker containers and the programs using the most RAM. Made to be opened on a phone. Not related to Microsoft's Sysmon.
+A tiny web page showing how a Linux computer or a Mac is doing: CPU, RAM, swap, temperatures, fans, battery, disk, network,
+Docker containers and the programs using the most RAM, and on a Mac the GPU too. Made to be opened on a phone. Not related to Microsoft's Sysmon.
 
 <p>
   <img src="screenshots/top.png" width="320" alt="The page on a phone: CPU with a graph, RAM, swap, temperatures, fans, battery and disk">
@@ -10,21 +10,23 @@ Docker containers and the programs using the most RAM. Made to be opened on a ph
 
 (The names and numbers in these pictures are made up.)
 
-- **Tiny.** One C file and one HTML page, built into a single program of about 50 KB. No packages, no libraries
+- **Tiny.** One C file (plus `mac.c` on macOS) and one HTML page, built into a single program of about 50 KB (90 KB on a Mac). No packages, no libraries
   beyond the C library.
 - **Light.** It uses about 0.3 MB of RAM itself on a 64-bit laptop. `systemctl status` shows around 1 MB, because it also
-  counts memory Linux sets aside for it.
+  counts memory Linux sets aside for it. On a Mac, Activity Monitor shows about 1.7 MB.
 - **Asleep when nobody is looking.** It reads the numbers only when a page asks for them; there is no timer.
-- **Read-only.** It reads Linux's own files under `/proc` and `/sys`; nothing on the page can change the computer.
+- **Read-only.** It reads Linux's own files under `/proc` and `/sys` (on a Mac, macOS's own counters); nothing on the
+  page can change the computer.
 
 ## What you see
 
 | Card | Shows | Turns amber / red at |
 |------|-------|----------------------|
 | CPU | total %, load averages, a 2-minute graph, a bar per thread | 70% / 90% |
+| GPU | how busy it is, its memory and cores; Macs only for now | 70% / 90% |
 | RAM | used % and size; memory Linux can free on demand counts as free | 75% / 90% |
 | Swap | used % and size | 50% / 85% |
-| Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors" | 75 °C / 90 °C |
+| Temperatures | CPU, hottest core, SSD, Wi-Fi, board and GPU when found; every sensor under "All sensors". On a Mac: CPU, GPU, SSD, Wi-Fi and battery | 75 °C / 90 °C |
 | Fans | each fan's speed in RPM; hidden if none is found. Always 0 on an HP laptop? See [Fan speed on HP laptops](#fan-speed-on-hp-laptops) | - |
 | Battery | charge %, and whether it is charging, discharging or plugged in; hidden if there is no battery | 30% / 15% left |
 | Disk | used % and free space of the root file system (`/`) | 80% / 92% |
@@ -37,8 +39,9 @@ A container without a memory limit turns amber at 15% and red at 25% of the comp
 
 ## Needs
 
-- Linux. The installer also needs systemd.
-- A C compiler (`gcc` or `clang`) to build it. The built program needs nothing else.
+- Linux, or macOS. On Linux the installer also needs systemd.
+- A C compiler (`gcc` or `clang`) to build it; on a Mac, Xcode's (`xcode-select --install`). The built program needs
+  nothing else.
 - For the Docker card: cgroup v2 (the default on current distributions), and a user that can use Docker without
   `sudo`. Without Docker, the other cards still work.
 
@@ -67,6 +70,26 @@ have Tailscale. On the phone, "Add to Home Screen" makes it open like an app.
 The service is limited to 16 MB of RAM, runs at low priority and restarts if it crashes. The installer also asks
 systemd to keep it running while you are logged out.
 
+## On a Mac
+
+`sh install.sh` works the same: it builds sysmon and starts it now and on every login as a launchd agent, with a low
+priority, no `sudo`. To build by hand:
+
+```sh
+cc -Os -o sysmon sysmon.c -framework IOKit -framework CoreFoundation
+```
+
+Everything comes from macOS without root: temperatures, fans and power from the SMC (the chip that watches them), the GPU
+from its driver's statistics. A Mac's Power card always shows the whole computer, plugged in or not. Without root, the
+"Using the most RAM" list shows your own programs and a few others.
+
+Remove it: `launchctl bootout gui/$(id -u)/sysmon && rm ~/Library/LaunchAgents/sysmon.plist`
+
+**Tested on one Apple Silicon MacBook Pro (macOS 27).** The CPU and GPU sensor names differ between Macs; sysmon
+finds them by how they start, as on every Apple Silicon Mac so far. On an Intel Mac the temperature and fan keys are
+stored differently, so those cards stay empty. Docker Desktop's containers would show without their RAM and CPU
+(not tried).
+
 ## Small boards and other computers
 
 Build on one computer, copy the one file `sysmon` to another. For a different processor, name its compiler, and add
@@ -81,7 +104,7 @@ PSRAM. Build it with the toolchain that built the board's Linux (Buildroot, for 
 working networking; cards whose files are missing stay empty. Without systemd, start `./sysmon &` from the board's
 startup script.
 
-**Tested so far only on 64-bit Intel Linux.** Reports from other boards are welcome.
+**Tested so far only on 64-bit Intel Linux** (and an Apple Silicon Mac). Reports from other boards are welcome.
 
 ## Look after it
 
@@ -188,7 +211,8 @@ one, let the proxy send `Host: localhost`. Do not forward the port on a router.
   for new numbers every 2 seconds, only while it is on screen.
 - Docker's socket is asked only for the list of containers, at most every 10 seconds. Their RAM and CPU come from
   cgroup files, which is much cheaper than `docker stats`.
-- `install.sh` builds the program, then writes and starts the systemd user service.
+- On macOS, `mac.c` reads the same numbers from macOS instead (sysctl, Mach, the SMC and the I/O registry).
+- `install.sh` builds the program, then writes and starts the systemd user service (on a Mac, the launchd agent).
 
 The JSON works for scripts too. Sizes are in bytes:
 
